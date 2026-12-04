@@ -318,7 +318,7 @@ export function scanSource(source: string, fileName = "input.ts"): NetworkFindin
   const globalFinding = (node: ts.Node, name: string): void => {
     if (FORBIDDEN_GLOBALS.has(name)) {
       findings.push({ line: lineOf(node), api: name });
-    } else if (CODE_GLOBALS.has(name)) {
+    } else if (CODE_GLOBALS.has(name) && !isOnlyCompared(node)) {
       findings.push({ line: lineOf(node), api: name, unreadable: true });
     }
   };
@@ -421,6 +421,34 @@ export function scanSource(source: string, fileName = "input.ts"): NetworkFindin
   };
   ts.forEachChild(sourceFile, visit);
   return findings;
+}
+
+/**
+ * True when `node` is compared without running code: an operand of `===` or `!==`, or the
+ * right operand of `instanceof`. Libraries test `x.constructor === Function` or
+ * `x instanceof Function` to tell a function from a value. `==` and `!=` are not among
+ * them: they convert an object operand and call its `valueOf` with it as `this`. Nor is a
+ * left operand of `instanceof`, which is handed to the right operand's `Symbol.hasInstance`;
+ * the right operand's own is fixed (`Function.prototype[Symbol.hasInstance]` is not
+ * writable).
+ */
+function isOnlyCompared(node: ts.Node): boolean {
+  let current = node;
+  while (current.parent !== undefined && ts.isParenthesizedExpression(current.parent)) {
+    current = current.parent;
+  }
+  const parent = current.parent;
+  if (parent === undefined || !ts.isBinaryExpression(parent)) {
+    return false;
+  }
+  const operator = parent.operatorToken.kind;
+  if (
+    operator === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    operator === ts.SyntaxKind.ExclamationEqualsEqualsToken
+  ) {
+    return true;
+  }
+  return operator === ts.SyntaxKind.InstanceOfKeyword && parent.right === current;
 }
 
 function skipParentheses(node: ts.Expression): ts.Expression {

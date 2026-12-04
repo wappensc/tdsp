@@ -287,6 +287,41 @@ describe("scanSource — builtins, loaders and code from a string", () => {
     expect(scanSource(source)).toEqual([{ line, api: 'require("net")' }]);
   });
 
+  /**
+   * Bundled libraries tell a function from a value this way; a comparison runs no code.
+   * The minified lines are as they stand in a web bundle of an application built on TDSP.
+   */
+  it.each([
+    "let r=e.constructor===Function&&e.length<=this.len;",
+    "n.length===1&&n[0]?.constructor===Function&&(n=n[0]());",
+    'i instanceof Function?i=i.bind(e):r=="handleDOMEvents";',
+    "if (globalThis.eval !== undefined) {}",
+    "if (x instanceof (Function)) {}",
+  ])("lets a comparison with eval or Function pass: %s", (source) => {
+    expect(scanSource(source)).toEqual([]);
+  });
+
+  /**
+   * Loose equality converts an object operand and calls its `valueOf` with it as `this`;
+   * `instanceof` hands its left operand to the right one's `Symbol.hasInstance`. Either
+   * gives the Function constructor to code the scan does not follow.
+   */
+  it.each([
+    ["if (x == (Function)) {}", "Function"],
+    ["if (Function == 1) {}", "Function"],
+    ["if (Function != x) {}", "Function"],
+    ["if (eval != null) {}", "eval"],
+    ["if (Function instanceof X) {}", "Function"],
+  ])("keeps a comparison that runs code unreadable: %s", (source, api) => {
+    expect(scanSource(source)).toEqual([{ line: 1, api, unreadable: true }]);
+  });
+
+  it("still marks Function as unreadable where its result is used, next to a comparison", () => {
+    expect(scanSource("const ok = Function('return 1')() === 1;")).toEqual([
+      { line: 1, api: "Function", unreadable: true },
+    ]);
+  });
+
   it("does not take the type Function for code run from a string", () => {
     expect(scanSource("let callback: Function | undefined;")).toEqual([]);
   });
