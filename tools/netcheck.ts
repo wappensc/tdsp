@@ -28,95 +28,37 @@ import ts from "typescript";
  */
 
 /**
- * Node's own modules that reach no network. Every other builtin is a finding: one that is
- * not listed here, or that a later Node adds, counts as able to reach the network until
- * someone reads it and lists it. `_http_client`, `_tls_wrap` and `inspector`
- * (`inspector.open()` listens on a port) are left off for that reason.
- *
- * `child_process`, `worker_threads` and `cluster` are listed though a program a file
- * starts can reach anything: none of the three destination classes says what `gpg` or
- * `docker` reaches, so a grant would misstate it; docs/network-policy.md names process
- * start as a blind spot of this scan instead.
+ * Which builtins and npm packages are network modules: tools/network-modules.json, which
+ * .dependency-cruiser.cjs reads too, so that the two checks cannot drift apart. Its comments
+ * say why each list holds what it holds.
  */
-const NETWORK_FREE_BUILTINS = new Set([
-  "assert",
-  "assert/strict",
-  "async_hooks",
-  "buffer",
-  "child_process",
-  "cluster",
-  "console",
-  "constants",
-  "crypto",
-  "diagnostics_channel",
-  "domain",
-  "events",
-  "fs",
-  "fs/promises",
-  "module",
-  "os",
-  "path",
-  "path/posix",
-  "path/win32",
-  "perf_hooks",
-  "process",
-  "punycode",
-  "querystring",
-  "readline",
-  "readline/promises",
-  "sqlite",
-  "stream",
-  "stream/consumers",
-  "stream/promises",
-  "stream/web",
-  "string_decoder",
-  "sys",
-  "test",
-  "test/reporters",
-  "timers",
-  "timers/promises",
-  "trace_events",
-  "tty",
-  "url",
-  "util",
-  "util/types",
-  "v8",
-  "wasi",
-  "worker_threads",
-  "zlib",
-]);
+interface ModuleLists {
+  readonly builtins: {
+    readonly networkFree: readonly string[];
+    readonly runCode: readonly string[];
+  };
+  readonly packages: { readonly network: readonly { readonly name: string }[] };
+}
+
+const MODULE_LISTS = JSON.parse(
+  readFileSync(new URL("./network-modules.json", import.meta.url), "utf8"),
+) as ModuleLists;
+
+/** Node's own modules that reach no network; every other builtin is a finding. */
+const NETWORK_FREE_BUILTINS = new Set(MODULE_LISTS.builtins.networkFree);
 
 /** Node's builtins whose job is to run code from a string, which no scan can read. */
-const CODE_RUNNING_BUILTINS = new Set(["vm"]);
+const CODE_RUNNING_BUILTINS = new Set(MODULE_LISTS.builtins.runCode);
 
 /** Every builtin this Node knows, without the `node:` prefix. */
 const BUILTINS = new Set(builtinModules.map((name) => name.replace(/^node:/, "")));
 
 /**
- * Packages from npm that cannot be imported without the ability to talk to a network.
- * A subpath matches too (`ws/lib/websocket`): it reaches the same sockets. This list holds
- * for every caller, whether or not it passes a list of packages (`ScanOptions`), and outranks
- * an entry of that list that calls one of them network-free.
+ * Packages from npm that cannot be imported without the ability to talk to a network, a
+ * subpath included. They hold for every caller, whether or not it passes a list of
+ * packages (`ScanOptions`), and outrank an entry of that list that calls one network-free.
  */
-const FORBIDDEN_PACKAGES = new Set([
-  // The HTTP client behind Node's own `fetch`, importable on its own.
-  "undici",
-  "ws",
-  "socket.io",
-  "socket.io-client",
-  "simple-peer",
-  "y-webrtc",
-  "y-websocket",
-  // bridges/email-bridge's own SMTP/IMAP libraries — each
-  // opens real sockets entirely inside its own code (nodemailer's SMTP
-  // client, imapflow's IMAP client), invisible to this AST walk the same
-  // way ws/socket.io/simple-peer already are, so both are named here
-  // explicitly rather than left for the static scanner to silently miss.
-  // mailparser is deliberately not listed: it only parses an already-
-  // fetched message buffer, no network I/O of its own.
-  "imapflow",
-  "nodemailer",
-]);
+const FORBIDDEN_PACKAGES = new Set(MODULE_LISTS.packages.network.map((entry) => entry.name));
 
 function isForbiddenPackage(specifier: string): boolean {
   return [...FORBIDDEN_PACKAGES].some(

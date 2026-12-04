@@ -1,0 +1,95 @@
+{
+  "$comment": "Which modules tools/netcheck.ts and .dependency-cruiser.cjs take for network modules, kept in one file so that the two checks cannot drift apart (docs/network-policy.md). Which npm packages first-party code may import is network-policy.json's `packages`; this file holds what netcheck knows whatever that list says.",
+  "builtins": {
+    "$comment": "networkFree: Node's own modules that reach no network. Every other builtin is a network module: one that is not listed here, or that a later Node adds, counts as able to reach the network until someone reads it and lists it; `_http_client`, `_tls_wrap` and `inspector` (`inspector.open()` listens on a port) are left off for that reason. `child_process`, `worker_threads` and `cluster` are listed though a program a file starts can reach anything: none of the destination classes says what `gpg` or `docker` reaches, so a grant would misstate it; docs/network-policy.md names process start as a blind spot instead. runCode: builtins whose job is to run code from a string, which no scan can read.",
+    "networkFree": [
+      "assert",
+      "assert/strict",
+      "async_hooks",
+      "buffer",
+      "child_process",
+      "cluster",
+      "console",
+      "constants",
+      "crypto",
+      "diagnostics_channel",
+      "domain",
+      "events",
+      "fs",
+      "fs/promises",
+      "module",
+      "os",
+      "path",
+      "path/posix",
+      "path/win32",
+      "perf_hooks",
+      "process",
+      "punycode",
+      "querystring",
+      "readline",
+      "readline/promises",
+      "sqlite",
+      "stream",
+      "stream/consumers",
+      "stream/promises",
+      "stream/web",
+      "string_decoder",
+      "sys",
+      "test",
+      "test/reporters",
+      "timers",
+      "timers/promises",
+      "trace_events",
+      "tty",
+      "url",
+      "util",
+      "util/types",
+      "v8",
+      "wasi",
+      "worker_threads",
+      "zlib"
+    ],
+    "runCode": ["vm"]
+  },
+  "packages": {
+    "$comment": "npm packages that cannot be imported without the ability to talk to a network. A subpath matches too (`ws/lib/websocket`): it reaches the same sockets. They are network modules for every caller of netcheck's scanSource, with or without a list of packages, and outrank an entry of network-policy.json's `packages` that calls one of them network-free.",
+    "network": [
+      {
+        "name": "undici",
+        "reason": "The HTTP client behind Node's own fetch, importable on its own."
+      },
+      {
+        "name": "ws",
+        "reason": "A WebSocket client and server."
+      },
+      {
+        "name": "socket.io",
+        "reason": "A server for Socket.IO's protocol over WebSocket and HTTP."
+      },
+      {
+        "name": "socket.io-client",
+        "reason": "The client for Socket.IO's protocol."
+      },
+      {
+        "name": "simple-peer",
+        "reason": "WebRTC connections between peers."
+      },
+      {
+        "name": "y-webrtc",
+        "reason": "Yjs's WebRTC transport."
+      },
+      {
+        "name": "y-websocket",
+        "reason": "Yjs's WebSocket transport."
+      },
+      {
+        "name": "imapflow",
+        "reason": "The email bridge's IMAP client, which opens its own sockets inside its own code."
+      },
+      {
+        "name": "nodemailer",
+        "reason": "The email bridge's SMTP client, which opens its own sockets inside its own code."
+      }
+    ]
+  }
+}
