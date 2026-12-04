@@ -423,18 +423,14 @@ export function scanSource(source: string, fileName = "input.ts"): NetworkFindin
   return findings;
 }
 
-const COMPARISONS = new Set([
-  ts.SyntaxKind.EqualsEqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-  ts.SyntaxKind.EqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken,
-  ts.SyntaxKind.InstanceOfKeyword,
-]);
-
 /**
- * True when `node` is an operand of `===`, `!==`, `==`, `!=` or `instanceof`. Libraries
- * test `x.constructor === Function` or `x instanceof Function` to tell a function from a
- * value; a comparison runs no code, so `eval` and `Function` are readable there.
+ * True when `node` is compared without running code: an operand of `===` or `!==`, or the
+ * right operand of `instanceof`. Libraries test `x.constructor === Function` or
+ * `x instanceof Function` to tell a function from a value. `==` and `!=` are not among
+ * them: they convert an object operand and call its `valueOf` with it as `this`. Nor is a
+ * left operand of `instanceof`, which is handed to the right operand's `Symbol.hasInstance`;
+ * the right operand's own is fixed (`Function.prototype[Symbol.hasInstance]` is not
+ * writable).
  */
 function isOnlyCompared(node: ts.Node): boolean {
   let current = node;
@@ -442,11 +438,17 @@ function isOnlyCompared(node: ts.Node): boolean {
     current = current.parent;
   }
   const parent = current.parent;
-  return (
-    parent !== undefined &&
-    ts.isBinaryExpression(parent) &&
-    COMPARISONS.has(parent.operatorToken.kind)
-  );
+  if (parent === undefined || !ts.isBinaryExpression(parent)) {
+    return false;
+  }
+  const operator = parent.operatorToken.kind;
+  if (
+    operator === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    operator === ts.SyntaxKind.ExclamationEqualsEqualsToken
+  ) {
+    return true;
+  }
+  return operator === ts.SyntaxKind.InstanceOfKeyword && parent.right === current;
 }
 
 function skipParentheses(node: ts.Expression): ts.Expression {

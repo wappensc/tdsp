@@ -296,9 +296,24 @@ describe("scanSource — builtins, loaders and code from a string", () => {
     "n.length===1&&n[0]?.constructor===Function&&(n=n[0]());",
     'i instanceof Function?i=i.bind(e):r=="handleDOMEvents";',
     "if (globalThis.eval !== undefined) {}",
-    "if (x == (Function)) {}",
+    "if (x instanceof (Function)) {}",
   ])("lets a comparison with eval or Function pass: %s", (source) => {
     expect(scanSource(source)).toEqual([]);
+  });
+
+  /**
+   * Loose equality converts an object operand and calls its `valueOf` with it as `this`;
+   * `instanceof` hands its left operand to the right one's `Symbol.hasInstance`. Either
+   * gives the Function constructor to code the scan does not follow.
+   */
+  it.each([
+    ["if (x == (Function)) {}", "Function"],
+    ["if (Function == 1) {}", "Function"],
+    ["if (Function != x) {}", "Function"],
+    ["if (eval != null) {}", "eval"],
+    ["if (Function instanceof X) {}", "Function"],
+  ])("keeps a comparison that runs code unreadable: %s", (source, api) => {
+    expect(scanSource(source)).toEqual([{ line: 1, api, unreadable: true }]);
   });
 
   it("still marks Function as unreadable where its result is used, next to a comparison", () => {

@@ -34,7 +34,7 @@ parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wa
   those on a list of network-free ones pass; every other one is a finding, `dns`,
   `inspector` and `_http_client` among them. These now fail even in a file with a grant: a
   computed key on the global object, a module specifier that is not a literal, `eval` and the
-  `Function` constructor other than in a comparison (`===`, `!==`, `instanceof`), `node:vm`,
+  `Function` constructor other than in `===`, `!==` or on the right of `instanceof`, `node:vm`,
   and a `data:` or `blob:` module. A project that runs
   the scanner on its own code may see new findings. Importing `child_process`, `worker_threads`
   or `cluster` to start a program is still no finding; docs/network-policy.md says why.
