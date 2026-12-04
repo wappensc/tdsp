@@ -62,6 +62,36 @@ describe("the CI workflow cannot be sidestepped from outside the CI role's files
     }
   });
 
+  it("loads no pnpm hook file in any workflow that runs pnpm", () => {
+    const workflows = readdirSync(`${repoRoot}/.github/workflows`).filter((f) =>
+      /\.ya?ml$/.test(f),
+    );
+    const runningPnpm = workflows.filter((file) =>
+      read(`.github/workflows/${file}`)
+        .split("\n")
+        .some((line) => !/^\s*#/.test(line) && /\bpnpm\b/.test(line)),
+    );
+    expect(runningPnpm).toContain("ci.yml");
+    for (const file of runningPnpm) {
+      const workflow = read(`.github/workflows/${file}`);
+      // Set once for the whole workflow, so that no job or step can go without it.
+      expect(workflow, file).toMatch(
+        /^env:\n(?: {2}.*\n)* {2}pnpm_config_ignore_pnpmfile: "true"\n/m,
+      );
+      expect(
+        workflow.match(/pnpm_config_ignore_pnpmfile/g),
+        `${file}: set once, not overridden`,
+      ).toHaveLength(1);
+      const code = workflow
+        .split("\n")
+        .filter((line) => !/^\s*#/.test(line))
+        .join("\n");
+      expect(code, `${file}: no step may name a hook file`).not.toMatch(
+        /--pnpmfile|(?<![\w-])pnpmfile[=:]/,
+      );
+    }
+  });
+
   it("proves that the Matrix and email tests ran instead of skipping", () => {
     for (const name of ["matrix", "email"]) {
       expect(job(name), `${name} job`).toContain("tools/test-run-check-cli.ts vitest-report.json");

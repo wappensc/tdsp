@@ -11,6 +11,16 @@ on:
 permissions:
   contents: read
 
+# pnpm loads a hook file (.pnpmfile.cjs, or the path the `pnpmfile` setting names) on install,
+# rebuild, run and exec, and runs its code before it compares the lock; --ignore-scripts does not
+# stop it. Neither the file nor pnpm-workspace.yaml is the CI role's, and network-isolation
+# installs and rebuilds before its egress block, with the runner's sudo. So no pnpm command
+# here loads one. `pnpm rebuild` takes no --ignore-pnpmfile flag; this variable reaches every
+# pnpm command, a later step's too. A lock produced with a hook file records its checksum and
+# then fails to install here, without running it. tools/ci-wiring.test.ts asserts the variable.
+env:
+  pnpm_config_ignore_pnpmfile: "true"
+
 # Every checkout leaves the token off the disk (persist-credentials: false): no step after it
 # needs git's credentials, and a dependency's install script or a test could read them there.
 # tools/ci-wiring.test.ts asserts it.
