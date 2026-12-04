@@ -57,6 +57,11 @@ parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wa
   builtin or first-party package and that the map does not name is a finding marked
   `unlisted`. Left out, the scan finds only the packages it knows to reach the
   network, as before.
+- `tools/netcheck.ts` takes a workspace package for first-party only when `pnpm-lock.yaml`
+  resolves every dependency on it to a `link:` into its own directory, and fails when the
+  `overrides` of `pnpm-workspace.yaml` or `.pnpmfile.cjs` name one (#149). `collectWorkspace`
+  now also returns `lock` (`readLockfile`, `parseLockfile`) and `resolutionSettings`
+  (`collectResolutionSettings`); a lock netcheck cannot read leaves no package first-party.
 
 ## v2.0.0 — 2026-11-06 · implements TDSP 2.0
 

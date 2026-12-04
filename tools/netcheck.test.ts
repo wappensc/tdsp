@@ -1,12 +1,17 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   checkPolicy,
+  collectResolutionSettings,
   collectSourceFiles,
   collectWorkspace,
   type NetworkPolicy,
   type PackageKind,
+  parseLockfile,
   readAnnotation,
+  readLockfile,
   scanSource,
   type Workspace,
 } from "./netcheck.ts";
@@ -725,6 +730,141 @@ describe("checkPolicy — every npm package the code imports is listed and read"
     expect(violations).toHaveLength(2);
     expect(violations[0]).toContain('has no "packages" list');
     expect(violations[1]).toContain('import "quiet-lib"');
+  });
+});
+
+describe("checkPolicy — first-party only where pnpm-lock.yaml links the workspace package", () => {
+  const packages = new Map([["packages/own/package.json", "@tdsp/own"]]);
+  const dependencies = [{ file: "bridges/b/package.json", name: "@tdsp/own", spec: "workspace:*" }];
+  const lock = (version: string, header = "lockfileVersion: '9.0'") =>
+    parseLockfile(
+      `${header}\n\nsettings:\n  autoInstallPeers: true\n\nimporters:\n\n  .: {}\n\n  bridges/b:\n    dependencies:\n      '@tdsp/own':\n        specifier: workspace:*\n        version: ${version}\n    dependenciesMeta:\n      '@tdsp/own':\n        injected: false\n\n  packages/own: {}\n\npackages:\n\n  x@1.0.0:\n    resolution: {integrity: sha512-x}\n`,
+    );
+  const run = (workspace: Partial<Workspace>) =>
+    checkPolicy({
+      files: new Map([["infra/x/a.ts", 'import x from "@tdsp/own";']]),
+      policy: { grants: [], packages: [] },
+      workspace: { packages, dependencies, ...workspace },
+    });
+  const unlisted =
+    'infra/x/a.ts: line 1 uses import "@tdsp/own", which the "packages" of network-policy.json do not list — whether it reaches the network has to be read and recorded there first';
+
+  it("reads what each importer's dependencies resolved to", () => {
+    expect(lock("link:../../packages/own")).toEqual({
+      dependencies: [
+        { importer: "bridges/b", name: "@tdsp/own", version: "link:../../packages/own" },
+      ],
+    });
+  });
+
+  it("takes a package every importer links to its own directory for first-party", () => {
+    expect(run({ lock: lock("link:../../packages/own") })).toEqual([]);
+  });
+
+  it.each([
+    ["a package of the same name from elsewhere", "file:../evil"],
+    ["a version from npm", "9.9.9"],
+    ["a link to another directory", "link:../../packages/other"],
+  ])("refuses a lock that resolves it to %s", (_, version) => {
+    expect(run({ lock: lock(version) })).toEqual([
+      `pnpm-lock.yaml: bridges/b resolves "@tdsp/own" to "${version}", not to a link to packages/own — netcheck takes it for first-party only when every importer links the workspace package`,
+      unlisted,
+    ]);
+  });
+
+  it("refuses a dependency the lock records no resolution for", () => {
+    const workspace = {
+      dependencies: [
+        ...dependencies,
+        { file: "package.json", name: "@tdsp/own", spec: "workspace:*" },
+      ],
+      lock: lock("link:../../packages/own"),
+    };
+    expect(run(workspace)).toEqual([
+      'pnpm-lock.yaml: records no resolution of "@tdsp/own" for ., which package.json depends on — run pnpm install and commit the lock',
+      unlisted,
+    ]);
+  });
+
+  it.each([
+    [
+      "another lock format",
+      lock("link:../../packages/own", "lockfileVersion: '6.0'"),
+      'has lockfileVersion "6.0"',
+    ],
+    [
+      "no importers section",
+      parseLockfile("lockfileVersion: '9.0'\n\npackages:\n"),
+      "has no importers section",
+    ],
+    [
+      "a line it cannot read",
+      parseLockfile(
+        "lockfileVersion: '9.0'\nimporters:\n  bridges/b:\n    dependencies:\n      '@tdsp/own': link:../../packages/own\n",
+      ),
+      "has a line netcheck cannot read (line 5)",
+    ],
+    ["no lock at all", { dependencies: [], problem: "is missing" }, "is missing"],
+  ])("takes nothing for first-party when it cannot read the lock: %s", (_, read, problem) => {
+    const violations = run({ lock: read });
+    expect(violations[0]).toContain(`pnpm-lock.yaml: ${problem}`);
+    expect(violations[0]).toContain("none of them is taken for first-party");
+    expect(violations.at(-1)).toBe(unlisted);
+  });
+
+  it.each([
+    ["pnpm-workspace.yaml", "its overrides", "overrides:\n  '@tdsp/own': 9.9.9"],
+    ["pnpm-workspace.yaml", "its overrides", "overrides:\n  'x>@tdsp/own@1': file:../evil"],
+    [".pnpmfile.cjs", "a pnpm hook file", 'pkg.dependencies["@tdsp/own"] = "file:../evil";'],
+  ])("refuses a first-party name in %s, before the lock shows it", (file, what, text) => {
+    expect(
+      run({ lock: lock("link:../../packages/own"), resolutionSettings: [{ file, what, text }] }),
+    ).toEqual([
+      `${file}: names "@tdsp/own" in ${what}, by which pnpm can resolve it to something other than the workspace package — netcheck does not take it for first-party then`,
+      unlisted,
+    ]);
+  });
+
+  it("lets a setting pass that names only another package", () => {
+    const text = "overrides:\n  '@tdsp/own-extra': 1.0.0\n  lodash: 4.17.21";
+    expect(
+      run({
+        lock: lock("link:../../packages/own"),
+        resolutionSettings: [{ file: "pnpm-workspace.yaml", what: "its overrides", text }],
+      }),
+    ).toEqual([]);
+  });
+
+  it("reads the overrides block of pnpm-workspace.yaml and a hook file, nothing else", () => {
+    const root = mkdtempSync(`${tmpdir()}/netcheck-settings-`);
+    try {
+      writeFileSync(
+        `${root}/pnpm-workspace.yaml`,
+        "packages:\n  - 'packages/*'\noverrides:\n  '@tdsp/own': 9.9.9\nallowBuilds:\n  x: true\n",
+      );
+      writeFileSync(`${root}/.pnpmfile.cjs`, "module.exports = {};\n");
+      expect(collectResolutionSettings(root)).toEqual([
+        {
+          file: "pnpm-workspace.yaml",
+          what: "its overrides",
+          text: "overrides:\n  '@tdsp/own': 9.9.9",
+        },
+        { file: ".pnpmfile.cjs", what: "a pnpm hook file", text: "module.exports = {};\n" },
+      ]);
+    } finally {
+      rmSync(root, { recursive: true });
+    }
+  });
+
+  it("reads the repository's own lock, and finds no setting that redirects", () => {
+    const read = readLockfile(repoRoot);
+    expect(read.problem).toBeUndefined();
+    expect(read.dependencies).toContainEqual({
+      importer: "bridges/email-bridge",
+      name: "@tdsp/bridge-log",
+      version: "link:../../packages/bridge-log",
+    });
+    expect(collectResolutionSettings(repoRoot)).toEqual([]);
   });
 });
 
