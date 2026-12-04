@@ -3,11 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   checkPolicy,
   collectSourceFiles,
-  collectWorkspacePackages,
+  collectWorkspace,
   type NetworkPolicy,
   type PackageKind,
   readAnnotation,
   scanSource,
+  type Workspace,
 } from "./netcheck.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
@@ -708,7 +709,10 @@ describe("checkPolicy — every npm package the code imports is listed and read"
     const violations = checkPolicy({
       files: new Map([["infra/x/a.ts", `import x from ${JSON.stringify(packages[0]?.name)};`]]),
       policy: { grants: [], packages },
-      firstParty: new Set(["@tdsp/own"]),
+      workspace: {
+        packages: new Map([["packages/own/package.json", "@tdsp/own"]]),
+        dependencies: [],
+      },
     });
     expect(violations.join("\n")).toContain(expected);
   });
@@ -721,6 +725,64 @@ describe("checkPolicy — every npm package the code imports is listed and read"
     expect(violations).toHaveLength(2);
     expect(violations[0]).toContain('has no "packages" list');
     expect(violations[1]).toContain('import "quiet-lib"');
+  });
+});
+
+describe("checkPolicy — first-party only in the @tdsp/ scope and linked with workspace:", () => {
+  const own = "packages/own/package.json";
+  const run = (packages: Record<string, string>, dependencies: Workspace["dependencies"]) =>
+    checkPolicy({
+      files: new Map([["infra/x/a.ts", 'import x from "@tdsp/own"; import y from "axios";']]),
+      policy: { grants: [], packages: [] },
+      workspace: { packages: new Map(Object.entries(packages)), dependencies },
+    });
+  const unlisted = (name: string) =>
+    `infra/x/a.ts: line 1 uses import "${name}", which the "packages" of network-policy.json do not list — whether it reaches the network has to be read and recorded there first`;
+
+  it("takes a @tdsp/ package that every dependency links with workspace: for first-party", () => {
+    expect(
+      run({ [own]: "@tdsp/own" }, [
+        { file: "bridges/b/package.json", name: "@tdsp/own", spec: "workspace:*" },
+        { file: "package.json", name: "@tdsp/own", spec: "workspace:^" },
+      ]),
+    ).toEqual([unlisted("axios")]);
+  });
+
+  it("refuses a workspace package outside the @tdsp/ scope, and its import is unlisted", () => {
+    expect(
+      run({ [own]: "@tdsp/own", "packages/axios/package.json": "axios" }, [
+        { file: "bridges/b/package.json", name: "axios", spec: "workspace:*" },
+      ]),
+    ).toEqual([
+      'packages/axios/package.json: names its package "axios", outside the @tdsp/ scope, so netcheck does not take it for first-party',
+      unlisted("axios"),
+    ]);
+  });
+
+  it.each([
+    ["a version range", "^1.0.0"],
+    ["an alias of another package", "npm:axios@1"],
+    ["a link outside the workspace", "link:../elsewhere"],
+    ["a file", "file:../own.tgz"],
+  ])("refuses a dependency on a first-party name with %s, in any package.json", (_, spec) => {
+    for (const file of ["bridges/b/package.json", "package.json"]) {
+      expect(
+        run({ [own]: "@tdsp/own" }, [
+          { file: "packages/c/package.json", name: "@tdsp/own", spec: "workspace:*" },
+          { file, name: "@tdsp/own", spec },
+        ]),
+      ).toEqual([
+        `${file}: depends on "@tdsp/own" as "${spec}", not with workspace:, so pnpm may install it from npm — netcheck takes it for first-party only when every dependency on it uses workspace:`,
+        unlisted("@tdsp/own"),
+        unlisted("axios"),
+      ]);
+    }
+  });
+
+  it("does not take a @tdsp/ name for first-party when no workspace package has it", () => {
+    expect(
+      run({}, [{ file: "bridges/b/package.json", name: "@tdsp/own", spec: "workspace:*" }]),
+    ).toEqual([unlisted("@tdsp/own"), unlisted("axios")]);
   });
 });
 
@@ -745,7 +807,7 @@ describe("the repository itself", () => {
       checkPolicy({
         files: collectSourceFiles(repoRoot),
         policy,
-        firstParty: collectWorkspacePackages(repoRoot),
+        workspace: collectWorkspace(repoRoot),
       }),
     ).toEqual([]);
   });
@@ -754,10 +816,18 @@ describe("the repository itself", () => {
     expect(collectSourceFiles(repoRoot).size).toBeGreaterThan(20);
   });
 
-  it("reads the workspace's own packages, and only those, as first-party", () => {
-    const firstParty = collectWorkspacePackages(repoRoot);
-    expect(firstParty).toContain("@tdsp/document-protocol");
-    expect(firstParty).toContain("@tdsp/email-bridge");
-    expect(firstParty).not.toContain("typescript");
+  it("reads the workspace's own packages and every dependency, the root's included", () => {
+    const workspace = collectWorkspace(repoRoot);
+    expect(workspace.packages.get("packages/document-protocol/package.json")).toBe(
+      "@tdsp/document-protocol",
+    );
+    expect(workspace.packages.get("bridges/email-bridge/package.json")).toBe("@tdsp/email-bridge");
+    expect([...workspace.packages.keys()]).not.toContain("package.json");
+    expect(workspace.dependencies).toContainEqual({
+      file: "bridges/email-bridge/package.json",
+      name: "@tdsp/loopback",
+      spec: "workspace:*",
+    });
+    expect(workspace.dependencies.some((d) => d.file === "package.json")).toBe(true);
   });
 });

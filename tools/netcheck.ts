@@ -1067,12 +1067,62 @@ export function readAnnotation(source: string): DestinationClass | null {
   return match ? (match[1] as DestinationClass) : null;
 }
 
+/** The workspace's package.json files, as `collectWorkspace` reads them. */
+export interface Workspace {
+  /** The package.json of each of the workspace's own packages → the name it gives. */
+  readonly packages: ReadonlyMap<string, string>;
+  /** Every dependency a package.json of the workspace declares, the root's included. */
+  readonly dependencies: readonly WorkspaceDependency[];
+}
+
+export interface WorkspaceDependency {
+  /** The package.json that declares it. */
+  readonly file: string;
+  readonly name: string;
+  /** The version spec as written: `workspace:*`, `^1.2.0`, `npm:other@1`, … */
+  readonly spec: string;
+}
+
 export interface CheckInput {
   /** Repo-relative path → file contents, for every non-test source file. */
   readonly files: ReadonlyMap<string, string>;
   readonly policy: NetworkPolicy;
-  /** The workspace's own package names (`collectWorkspacePackages`); see `ScanOptions`. */
-  readonly firstParty?: ReadonlySet<string>;
+  /** The workspace's package.json files; its own packages are first-party (`ScanOptions`). */
+  readonly workspace?: Workspace;
+}
+
+/** The npm scope of the workspace's own packages. */
+const FIRST_PARTY_SCOPE = "@tdsp/";
+
+/**
+ * The workspace's packages that the scan may take for first-party: in the `@tdsp/` scope,
+ * and linked by every package.json that depends on one. package.json files are not the CI
+ * role's, and pnpm links a workspace package only for the `workspace:` protocol: a package
+ * named `axios`, or a `@tdsp/` name with a version range, would let an import resolve to
+ * the package from npm and pass as first-party. Each such case is a violation, and the name
+ * is not first-party, so an import of it needs an entry under `packages`.
+ */
+function firstPartyPackages(workspace: Workspace, violations: string[]): Set<string> {
+  const names = new Set<string>();
+  for (const [file, name] of workspace.packages) {
+    if (name.startsWith(FIRST_PARTY_SCOPE)) {
+      names.add(name);
+    } else {
+      violations.push(
+        `${file}: names its package "${name}", outside the ${FIRST_PARTY_SCOPE} scope, so netcheck does not take it for first-party`,
+      );
+    }
+  }
+  const refused = new Set<string>();
+  for (const { file, name, spec } of workspace.dependencies) {
+    if (names.has(name) && !spec.startsWith("workspace:")) {
+      violations.push(
+        `${file}: depends on "${name}" as "${spec}", not with workspace:, so pnpm may install it from npm — netcheck takes it for first-party only when every dependency on it uses workspace:`,
+      );
+      refused.add(name);
+    }
+  }
+  return new Set([...names].filter((name) => !refused.has(name)));
 }
 
 /**
@@ -1080,9 +1130,14 @@ export interface CheckInput {
  * double opt-out can fail to line up. An empty array means the promise
  * holds as far as static analysis can tell.
  */
-export function checkPolicy({ files, policy, firstParty = new Set() }: CheckInput): string[] {
+export function checkPolicy({
+  files,
+  policy,
+  workspace = { packages: new Map(), dependencies: [] },
+}: CheckInput): string[] {
   const violations: string[] = [];
   const grantsByFile = new Map<string, PolicyGrant>();
+  const firstParty = firstPartyPackages(workspace, violations);
   const packages = checkPackages(policy, firstParty, violations);
   const imported = new Set<string>();
 
@@ -1261,20 +1316,40 @@ export function collectSourceFiles(repoRoot: string): Map<string, string> {
 /** The package.json files of the workspace's own packages, whose source the scan reads. */
 export const PACKAGE_GLOBS = ["packages/*/package.json", "bridges/*/package.json"];
 
-/** The names of the workspace's own packages. */
-export function collectWorkspacePackages(repoRoot: string): Set<string> {
-  const names = new Set<string>();
-  for (const glob of PACKAGE_GLOBS) {
-    for (const relative of globSync(glob, { cwd: repoRoot })) {
-      const manifest = JSON.parse(readFileSync(`${repoRoot}/${relative}`, "utf8")) as {
-        name?: unknown;
-      };
-      if (typeof manifest.name === "string") {
-        names.add(manifest.name);
+const DEPENDENCY_FIELDS = [
+  "dependencies",
+  "devDependencies",
+  "peerDependencies",
+  "optionalDependencies",
+] as const;
+
+/** Reads the workspace's package.json files: the root's and those of its own packages. */
+export function collectWorkspace(repoRoot: string): Workspace {
+  const packages = new Map<string, string>();
+  const dependencies: WorkspaceDependency[] = [];
+  const files = [
+    "package.json",
+    ...PACKAGE_GLOBS.flatMap((glob) => globSync(glob, { cwd: repoRoot })),
+  ];
+  for (const relative of files) {
+    const file = relative.split("\\").join("/");
+    const manifest = JSON.parse(readFileSync(`${repoRoot}/${file}`, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    if (file !== "package.json" && typeof manifest.name === "string") {
+      packages.set(file, manifest.name);
+    }
+    for (const field of DEPENDENCY_FIELDS) {
+      const declared = manifest[field];
+      if (declared !== null && typeof declared === "object") {
+        for (const [name, spec] of Object.entries(declared)) {
+          dependencies.push({ file, name, spec: String(spec) });
+        }
       }
     }
   }
-  return names;
+  return { packages, dependencies };
 }
 
 export function main(repoRoot: string): number {
@@ -1285,7 +1360,7 @@ export function main(repoRoot: string): number {
   const violations = checkPolicy({
     files,
     policy,
-    firstParty: collectWorkspacePackages(repoRoot),
+    workspace: collectWorkspace(repoRoot),
   });
 
   if (violations.length > 0) {
