@@ -287,6 +287,26 @@ describe("scanSource — builtins, loaders and code from a string", () => {
     expect(scanSource(source)).toEqual([{ line, api: 'require("net")' }]);
   });
 
+  /**
+   * Bundled libraries tell a function from a value this way; a comparison runs no code.
+   * The minified lines are as they stand in a web bundle of an application built on TDSP.
+   */
+  it.each([
+    "let r=e.constructor===Function&&e.length<=this.len;",
+    "n.length===1&&n[0]?.constructor===Function&&(n=n[0]());",
+    'i instanceof Function?i=i.bind(e):r=="handleDOMEvents";',
+    "if (globalThis.eval !== undefined) {}",
+    "if (x == (Function)) {}",
+  ])("lets a comparison with eval or Function pass: %s", (source) => {
+    expect(scanSource(source)).toEqual([]);
+  });
+
+  it("still marks Function as unreadable where its result is used, next to a comparison", () => {
+    expect(scanSource("const ok = Function('return 1')() === 1;")).toEqual([
+      { line: 1, api: "Function", unreadable: true },
+    ]);
+  });
+
   it("does not take the type Function for code run from a string", () => {
     expect(scanSource("let callback: Function | undefined;")).toEqual([]);
   });

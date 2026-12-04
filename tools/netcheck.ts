@@ -318,7 +318,7 @@ export function scanSource(source: string, fileName = "input.ts"): NetworkFindin
   const globalFinding = (node: ts.Node, name: string): void => {
     if (FORBIDDEN_GLOBALS.has(name)) {
       findings.push({ line: lineOf(node), api: name });
-    } else if (CODE_GLOBALS.has(name)) {
+    } else if (CODE_GLOBALS.has(name) && !isOnlyCompared(node)) {
       findings.push({ line: lineOf(node), api: name, unreadable: true });
     }
   };
@@ -421,6 +421,32 @@ export function scanSource(source: string, fileName = "input.ts"): NetworkFindin
   };
   ts.forEachChild(sourceFile, visit);
   return findings;
+}
+
+const COMPARISONS = new Set([
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+  ts.SyntaxKind.InstanceOfKeyword,
+]);
+
+/**
+ * True when `node` is an operand of `===`, `!==`, `==`, `!=` or `instanceof`. Libraries
+ * test `x.constructor === Function` or `x instanceof Function` to tell a function from a
+ * value; a comparison runs no code, so `eval` and `Function` are readable there.
+ */
+function isOnlyCompared(node: ts.Node): boolean {
+  let current = node;
+  while (current.parent !== undefined && ts.isParenthesizedExpression(current.parent)) {
+    current = current.parent;
+  }
+  const parent = current.parent;
+  return (
+    parent !== undefined &&
+    ts.isBinaryExpression(parent) &&
+    COMPARISONS.has(parent.operatorToken.kind)
+  );
 }
 
 function skipParentheses(node: ts.Expression): ts.Expression {
