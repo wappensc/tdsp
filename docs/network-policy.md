@@ -102,8 +102,12 @@ an import of that name then needs an entry like any other package. The packages 
 network (`ws`, `undici`, `nodemailer`, …) stay a finding whatever an entry says.
 
 The file is the CI role's, so a new dependency of first-party code needs the CI role once.
-A `network-free` entry is a reader's judgement of one version, not a scan of the package and
-everything it depends on; a native module such as `@matrix-org/matrix-sdk-crypto-nodejs` is
+An entry names a package, not a version: an update of a `network-free` package does not reach
+the CI role, and a new version that starts using the network is seen only by the runtime guard
+and the `network-isolation` job, and only in code a test runs. Binding entries to versions
+would make every dependency update wait for the CI role, so it is not done. A `network-free`
+entry is a reader's judgement of one version, not a scan of the package and everything it
+depends on; a native module such as `@matrix-org/matrix-sdk-crypto-nodejs` is
 seen only by the `network-isolation` job.
 
 ## Enforcement
