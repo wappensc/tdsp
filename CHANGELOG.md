@@ -23,6 +23,16 @@ parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wa
   query function of `node:dns` and `node:dns/promises`, and any UDP datagram sent or
   connected through `node:dgram`, loopback included (#138). A test suite that installs the
   guard and makes such a query or sends a datagram now fails.
+- `tools/netcheck.ts` finds more ways to reach a network primitive (#138): a global as a
+  property of `globalThis`, `window`, `self` or `global`, by name or destructured; network
+  modules loaded with `import()`, `createRequire`, `import x = require()` or re-exported
+  with `export … from`; the modules `dns` and `undici` and any subpath of a listed module;
+  `navigator.sendBeacon` through the global object; and the browser loaders `Image`,
+  `Audio`, `Worker`, `SharedWorker`, `FontFace`, `importScripts`, `WebTransport` and
+  `webkitRTCPeerConnection`. A computed key on the global object and a module specifier
+  that is not a literal now fail, even in a file with a grant. A project that runs the
+  scanner on its own code may see new findings. Importing `child_process`, `worker_threads`
+  or `cluster` to start a program is still no finding; docs/network-policy.md says why.
 
 ## v2.0.0 — 2026-11-06 · implements TDSP 2.0
 
