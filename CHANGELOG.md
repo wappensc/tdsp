@@ -45,9 +45,18 @@ parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wa
   `process._linkedBinding`, `process.dlopen` and `Module._load`; a loader passed on instead of
   called; `.constructor(…)` called or built with `new`, except `new this.constructor(…)` in a
   class's non-static code; a `Worker` with `eval`; `setTimeout` or `setInterval` with a
-  string. `scanSource` takes an optional `packages` set (`collectPackages`): given it, a bare
-  module name that is neither declared nor a builtin of the running Node fails.
-  docs/network-policy.md, "What netcheck reads", lists what the scan still does not see.
+  string. docs/network-policy.md, "What netcheck reads", lists what the scan still does not
+  see.
+- `network-policy.json` lists under `packages` every npm package first-party code imports,
+  marked `network` or `network-free` with a reason, and `tools/netcheck.ts` fails an import it
+  does not list, a stale entry, and a policy file without the list (#145). `checkPolicy`
+  requires that list, and takes the workspace's package.json files (`collectWorkspace`): a
+  workspace package is first-party only in the `@tdsp/` scope and when every dependency on it
+  uses `workspace:`, and fails otherwise. `scanSource` takes optional `packages` (a map of
+  specifier to kind) and `firstParty` (package names): given them, an import that is no path,
+  builtin or first-party package and that the map does not name is a finding marked
+  `unlisted`. Left out, the scan finds only the packages it knows to reach the
+  network, as before.
 
 ## v2.0.0 — 2026-11-06 · implements TDSP 2.0
 

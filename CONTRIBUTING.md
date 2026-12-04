@@ -172,7 +172,10 @@ git diff --check
   `pnpm run verify:network`.
 - **Dependencies.** Record a new or updated distributed dependency in
   `third-party-licenses.json` and run `pnpm run licenses:generate`. A license outside the
-  policy needs the CI role's approval (above).
+  policy needs the CI role's approval (above). A package that a package, bridge, tool or
+  test infrastructure file imports also needs an entry under `packages` in
+  `network-policy.json`, which the CI role reviews
+  ([docs/network-policy.md](docs/network-policy.md)).
 - **Commits.** One coherent, independently revertible change per commit; do not mix a
   refactoring with a behaviour change.
 - **Never commit** credentials, access tokens, private keys, messenger account data or

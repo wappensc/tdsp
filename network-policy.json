@@ -1,5 +1,5 @@
 {
-  "$schema-note": "The network-egress policy (docs/network-policy.md). This file is one half of a deliberate double opt-out: a file may perform network I/O only when it appears here AND carries a matching `network-policy:` annotation at the code site. Adding an entry here alone does nothing; annotating alone does nothing. `pnpm run netcheck` enforces both halves and is a blocking CI step. Zones: A = packages and local tooling (loopback destinations only, never a real messenger); B = bridge processes (may reach the one configured messenger endpoint). `infra/` test tooling is held to Zone A's loopback-only rule. Destination classes: `loopback` (may dial a loopback address), `loopback-listener` (may accept connections on loopback), `configured-messenger-endpoint` (Zone B only).",
+  "$schema-note": "The network-egress policy (docs/network-policy.md). This file is one half of a deliberate double opt-out: a file may perform network I/O only when it appears here AND carries a matching `network-policy:` annotation at the code site. Adding an entry here alone does nothing; annotating alone does nothing. `pnpm run netcheck` enforces both halves and is a blocking CI step. Zones: A = packages and local tooling (loopback destinations only, never a real messenger); B = bridge processes (may reach the one configured messenger endpoint). `infra/` test tooling is held to Zone A's loopback-only rule. Destination classes: `loopback` (may dial a loopback address), `loopback-listener` (may accept connections on loopback), `configured-messenger-endpoint` (Zone B only). `packages` lists every module from npm that first-party code imports, by specifier as written, marked `network` (a file that imports it needs a grant, as for `node:net`) or `network-free`, with the reason a reader found; an import the list does not name fails, whatever the grants say.",
   "grants": [
     {
       "file": "packages/messenger-matrix/src/index.ts",
@@ -132,6 +132,48 @@
       "zone": "A",
       "destination": "loopback",
       "reason": "Test infrastructure: links a running Signal bridge to an account by asking that bridge, on a loopback address only (checked with isLoopbackUrl), for a device link and then for its status and groups. Signal itself is reached by the bridge's signal-cli, never by this file."
+    }
+  ],
+  "packages": [
+    {
+      "name": "@matrix-org/matrix-sdk-crypto-nodejs",
+      "kind": "network-free",
+      "reason": "The Matrix bridge's end-to-end encryption state machine (crypto-machine.ts, device-confirmation.ts). It sends nothing itself: OlmMachine.outgoingRequests() hands the bridge the requests to send, and matrix-api.ts sends them under its own grant. It is a Rust binding, native code no scan reads; only the network-isolation job would see it open a socket."
+    },
+    {
+      "name": "imapflow",
+      "kind": "network",
+      "reason": "The email bridge's IMAP client (mail-transport.ts): it opens its own TCP or TLS connection to the configured IMAP_HOST, so a file that imports it needs a grant, as mail-transport.ts has."
+    },
+    {
+      "name": "mailparser",
+      "kind": "network-free",
+      "reason": "Parses a message the email bridge has already fetched (mail-transport.ts). Its source requires no network module of Node; of nodemailer it requires only lib/addressparser, a parser of address headers, not a transport."
+    },
+    {
+      "name": "nodemailer",
+      "kind": "network",
+      "reason": "The email bridge's SMTP client (mail-transport.ts): createTransport() opens its own connection to the configured SMTP_HOST, so a file that imports it needs a grant, as mail-transport.ts has."
+    },
+    {
+      "name": "qrcode",
+      "kind": "network-free",
+      "reason": "infra/signal-l4/link.ts draws a Signal device-link URI as a QR code in the terminal. It renders a string to text or an image; its source requires fs and its two image libraries, no network module."
+    },
+    {
+      "name": "typescript",
+      "kind": "network-free",
+      "reason": "tools/netcheck.ts parses source with the TypeScript compiler API (createSourceFile). The compiler reads files through ts.sys and requires no network module of Node."
+    },
+    {
+      "name": "vitest",
+      "kind": "network-free",
+      "reason": "bridges/email-bridge/src/l4-scenarios.ts imports the test API (it, expect, onTestFailed) to share its scenarios with the L4 tests. That entry point's static imports reach no network module of Node; Vitest's servers (its UI, browser mode) are behind vitest/node, a specifier of its own that this entry does not cover."
+    },
+    {
+      "name": "yjs",
+      "kind": "network-free",
+      "reason": "The CRDT the document profile (packages/reconciliation) is built on. It encodes and merges updates in memory; its transports are separate packages, y-websocket and y-webrtc, which netcheck refuses whatever this list says."
     }
   ]
 }
