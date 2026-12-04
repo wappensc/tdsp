@@ -554,7 +554,8 @@ function isConstructorAccess(callee: ts.Expression): boolean {
 /**
  * `this.constructor` where `this` is a class's instance: in a non-static method, accessor,
  * field or the constructor of a class, with only arrow functions in between, which keep
- * the class's `this`. In a static member or a static block, `this` is the class itself, a
+ * the class's `this`, and not in the member's computed key or a decorator, which run with
+ * the enclosing scope's `this`. In a static member or a static block, `this` is the class itself, a
  * function, so `this.constructor` is `Function`. In a `function` or an object literal's
  * method, `this` is whatever a caller binds with `.call`, a function among them.
  */
@@ -568,6 +569,11 @@ function isClassInstanceConstructor(callee: ts.Expression): boolean {
     if (ts.isArrowFunction(scope)) {
       scope = scope.parent;
       continue;
+    }
+    // A member's computed key and its decorators are evaluated outside the member, with the
+    // enclosing scope's `this`.
+    if (ts.isComputedPropertyName(scope) || ts.isDecorator(scope)) {
+      return false;
     }
     if (ts.isConstructorDeclaration(scope)) {
       return ts.isClassLike(scope.parent);
