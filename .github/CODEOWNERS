@@ -18,6 +18,14 @@
 /license-policy.json                         @wappensc/ci
 /.nvmrc                                      @wappensc/ci
 
+# pnpm's own configuration: it can name what runs when pnpm runs (a hook file, NODE_OPTIONS,
+# the script shell, the Node version), and the network-isolation job runs pnpm before its
+# egress block goes up, with the runner's sudo. `.npmrc` at any depth: which of its settings
+# pnpm reads depends on its version.
+/pnpm-workspace.yaml                         @wappensc/ci
+.npmrc                                       @wappensc/ci
+/.pnpmfile.*                                 @wappensc/ci
+
 # The local test servers the CI jobs start, called directly from the workflow: they run
 # before the network-isolation job's egress block goes up, with the runner's sudo.
 /infra/matrix-testserver/                    @wappensc/ci
