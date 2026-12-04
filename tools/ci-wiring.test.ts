@@ -57,8 +57,12 @@ describe("the CI workflow cannot be sidestepped from outside the CI role's files
     expect(installs).toHaveLength(1);
     expect(installs[0]).toContain("--ignore-scripts");
     // Only a named dependency may be built; a bare `pnpm rebuild` would build them all.
-    for (const line of before.filter((l) => /\bpnpm rebuild\b/.test(l))) {
-      expect(line).toMatch(/pnpm rebuild (--recursive )?@[\w.-]+\/[\w.-]+$/);
+    const rebuilds = before.filter((l) => /\bpnpm\b.*\brebuild\b/.test(l));
+    expect(rebuilds).toHaveLength(1);
+    for (const line of rebuilds) {
+      expect(line).toMatch(
+        /pnpm --config\.ignore-pnpmfile=true rebuild (--recursive )?@[\w.-]+\/[\w.-]+$/,
+      );
     }
   });
 
@@ -89,6 +93,17 @@ describe("the CI workflow cannot be sidestepped from outside the CI role's files
       expect(code, `${file}: no step may name a hook file`).not.toMatch(
         /--pnpmfile|(?<![\w-])pnpmfile[=:]/,
       );
+      // The flags on top, since the command line outranks configuration.
+      const commands = code.split("\n").filter((line) => /\bpnpm\b/.test(line));
+      const installs = commands.filter((line) => /\binstall\b/.test(line));
+      const rebuilds = commands.filter((line) => /\brebuild\b/.test(line));
+      expect(installs.length, file).toBeGreaterThan(0);
+      for (const line of installs) {
+        expect(line, file).toMatch(/\bpnpm install\b.* --ignore-pnpmfile\b/);
+      }
+      for (const line of rebuilds) {
+        expect(line, file).toMatch(/\bpnpm --config\.ignore-pnpmfile=true rebuild\b/);
+      }
     }
   });
 
