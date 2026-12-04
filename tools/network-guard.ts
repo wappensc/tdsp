@@ -2,6 +2,7 @@
  * network-policy: loopback — Zone A (docs/network-policy.md). This module patches
  * `node:net` precisely so it can *refuse* connections; it opens none.
  */
+import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 
 /**
@@ -178,6 +179,11 @@ export function installNetworkGuard(): void {
     }
     return originalFetch(input, init);
   } as typeof fetch;
+
+  // An ESM named import of a builtin (`import { connect } from "node:net"`) holds a copy
+  // of the export, made when the module was first imported, and keeps the unpatched
+  // function. This updates every such copy to the patched one.
+  syncBuiltinESMExports();
 }
 
 /** True once the guard is in place — used by the wiring meta-test. */

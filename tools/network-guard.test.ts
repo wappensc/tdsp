@@ -47,28 +47,14 @@ describe("it refuses a non-loopback destination, whichever API is used", () => {
   });
 
   /**
-   * A known, deliberately-visible limit rather than a hidden one. An ESM
-   * *named* import of a CJS builtin (`import { connect } from "node:net"`)
-   * binds a snapshot at module instantiation, so patching
-   * `module.exports.connect` afterwards cannot reach an import that was
-   * already bound — and `setupFiles` cannot run before every module in the
-   * process is instantiated.
-   *
-   * It matters less than it looks: `net.connect` builds on `Socket`, which
-   * *is* guarded, and the only first-party user of this shape
-   * (`bridges/signal-bridge/src/signal-daemon.ts`) connects to a Unix socket,
-   * which is never a network destination. The real backstop for what no
-   * JavaScript guard can see is the OS-level egress-blocked CI job
-   * (`network-isolation` in ci.yml).
-   *
-   * This test asserts the gap so that it stays measured: if a future Node
-   * or Vitest closes it, this goes red and the comment above gets deleted.
+   * An ESM named import of a builtin (`import { connect } from "node:net"`) is bound to a
+   * copy of the module's exports, not to the object the guard patches. The guard calls
+   * `syncBuiltinESMExports()` (`node:module`) so that those copies take the patched
+   * functions too.
    */
-  it("does NOT cover a pre-bound ESM named import — a known, tracked gap", async () => {
+  it("blocks a function bound by an ESM named import", async () => {
     const { connect } = await import("node:net");
-    const socket = connect({ host: "192.0.2.55", port: 1234 });
-    socket.destroy();
-    expect(socket).toBeDefined();
+    expect(() => connect({ host: "192.0.2.55", port: 1234 })).toThrow(/Blocked a connection/);
   });
 
   it("blocks a hostname, before any DNS lookup happens", async () => {
