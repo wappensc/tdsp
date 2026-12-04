@@ -1,7 +1,11 @@
 /**
  * network-policy: loopback — Zone A (docs/network-policy.md). This module patches
- * `node:net` precisely so it can *refuse* connections; it opens none.
+ * `node:net`, `node:dns` and `node:dgram` precisely so it can *refuse* connections,
+ * queries and datagrams; it opens none.
  */
+import dgram from "node:dgram";
+import dns from "node:dns";
+import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 
 /**
@@ -26,8 +30,8 @@ import net from "node:net";
  */
 
 export interface Destination {
-  readonly kind: "unix" | "tcp";
-  /** A filesystem path for a Unix socket, or a host for TCP. */
+  readonly kind: "unix" | "tcp" | "udp" | "dns";
+  /** A filesystem path for a Unix socket, a host for TCP or UDP, or the name a DNS query asks for. */
   readonly target: string;
   readonly port?: number;
 }
@@ -85,10 +89,17 @@ export function isLoopbackHost(host: string): boolean {
   return octets.every((octet) => octet <= 255) && octets[0] === 127;
 }
 
+const BLOCKED: Record<Destination["kind"], string> = {
+  unix: "a connection to",
+  tcp: "a connection to",
+  udp: "a UDP datagram to",
+  dns: "a DNS query for",
+};
+
 export class NetworkEgressViolation extends Error {
   constructor(destination: Destination) {
     super(
-      `Blocked a connection to ${destination.target}${
+      `Blocked ${BLOCKED[destination.kind]} ${destination.target}${
         destination.port ? `:${destination.port}` : ""
       } — this project opens no external network connection. ` +
         "If this is a genuine local endpoint, it must be a loopback address; if a dependency did " +
@@ -178,6 +189,93 @@ export function installNetworkGuard(): void {
     }
     return originalFetch(input, init);
   } as typeof fetch;
+
+  installDnsAndUdpGuard();
+  // An ESM named import of a builtin (`import { connect } from "node:net"`) holds a copy
+  // of the export, made when the module was first imported, and keeps the unpatched
+  // function. This updates every such copy to the patched one.
+  syncBuiltinESMExports();
+}
+
+/**
+ * The functions of `node:dns` that send a query: `lookup` through the system's resolver,
+ * the others to the configured DNS servers. Matched by name, so a query function a later
+ * Node adds is guarded too.
+ */
+const DNS_QUERY = /^(lookup|lookupService|reverse|resolve[A-Za-z0-9]*)$/;
+
+/**
+ * A lookup sends the name it asks for to a resolver, which is egress even when nothing
+ * connects afterwards. A loopback name or address is allowed: the suite connects to
+ * `localhost`. `lookup` of an address answers without a query.
+ */
+function refuseDnsQuery(method: string, args: readonly unknown[]): void {
+  const name = args[0];
+  if (typeof name !== "string") {
+    return; // Node rejects it as an invalid argument.
+  }
+  if (method === "lookup" && net.isIP(name) !== 0) {
+    return;
+  }
+  if (!isLoopbackHost(name)) {
+    throw new NetworkEgressViolation({ kind: "dns", target: name });
+  }
+}
+
+/**
+ * Wraps each query function on `target`. A promise API reports a refusal as a rejected
+ * promise, as it reports every other failure; a callback API throws, as it does for an
+ * invalid argument.
+ */
+function guardDnsQueries(target: object, promises: boolean): void {
+  const methods = target as Record<string, unknown>;
+  for (const method of Object.getOwnPropertyNames(target)) {
+    const original = methods[method];
+    if (!DNS_QUERY.test(method) || typeof original !== "function") {
+      continue;
+    }
+    methods[method] = function guardedQuery(this: unknown, ...args: unknown[]): unknown {
+      if (promises) {
+        try {
+          refuseDnsQuery(method, args);
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      } else {
+        refuseDnsQuery(method, args);
+      }
+      return original.apply(this, args);
+    };
+  }
+}
+
+/**
+ * UDP is refused whatever the destination, loopback included: nothing in this repository
+ * sends a datagram, and reading a destination out of `send`'s six signatures would be a
+ * guard that is easy to get wrong. `bind` alone sends nothing and stays allowed.
+ */
+function refuseUdp(args: readonly unknown[]): never {
+  const target = args.find((arg): arg is string => typeof arg === "string") ?? "an unnamed host";
+  const port = args.find((arg): arg is number => typeof arg === "number");
+  throw new NetworkEgressViolation({ kind: "udp", target, port });
+}
+
+function installDnsAndUdpGuard(): void {
+  // The module-level functions are bound to a default resolver, not the prototype's, so
+  // each surface is wrapped on its own.
+  guardDnsQueries(dns, false);
+  guardDnsQueries(dns.Resolver.prototype, false);
+  guardDnsQueries(dns.promises, true);
+  guardDnsQueries(dns.promises.Resolver.prototype, true);
+
+  for (const method of ["send", "connect"] as const) {
+    (dgram.Socket.prototype as unknown as Record<string, unknown>)[method] = function guardedUdp(
+      ...args: unknown[]
+    ): never {
+      // `send`'s first argument is the message, which may be a string too.
+      refuseUdp(method === "send" ? args.slice(1) : args);
+    };
+  }
 }
 
 /** True once the guard is in place — used by the wiring meta-test. */

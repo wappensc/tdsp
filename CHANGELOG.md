@@ -12,6 +12,18 @@ options of the packages, to what the bridges offer, and to behaviour an applicat
 notice. Not listed: refactorings, tests and CI changes that change none of that. Numbers in
 parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wappensc/tdsp).
 
+## Unreleased
+
+### Changed
+
+- `tools/network-guard.ts` now reaches a function bound by an ESM named import of a builtin,
+  such as `import { connect } from "node:net"`, which it used to miss. A test suite that
+  installs the guard and connects to an external host that way now fails.
+- `tools/network-guard.ts` also refuses a DNS query for a name that is not loopback, on every
+  query function of `node:dns` and `node:dns/promises`, and any UDP datagram sent or
+  connected through `node:dgram`, loopback included (#138). A test suite that installs the
+  guard and makes such a query or sends a datagram now fails.
+
 ## v2.0.0 — 2026-11-06 · implements TDSP 2.0
 
 TDSP 2.0, the next major version (#71). Frames carry `"tdsp": 2` and invitations `tdsp=2`,

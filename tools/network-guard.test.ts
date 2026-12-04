@@ -47,28 +47,14 @@ describe("it refuses a non-loopback destination, whichever API is used", () => {
   });
 
   /**
-   * A known, deliberately-visible limit rather than a hidden one. An ESM
-   * *named* import of a CJS builtin (`import { connect } from "node:net"`)
-   * binds a snapshot at module instantiation, so patching
-   * `module.exports.connect` afterwards cannot reach an import that was
-   * already bound — and `setupFiles` cannot run before every module in the
-   * process is instantiated.
-   *
-   * It matters less than it looks: `net.connect` builds on `Socket`, which
-   * *is* guarded, and the only first-party user of this shape
-   * (`bridges/signal-bridge/src/signal-daemon.ts`) connects to a Unix socket,
-   * which is never a network destination. The real backstop for what no
-   * JavaScript guard can see is the OS-level egress-blocked CI job
-   * (`network-isolation` in ci.yml).
-   *
-   * This test asserts the gap so that it stays measured: if a future Node
-   * or Vitest closes it, this goes red and the comment above gets deleted.
+   * An ESM named import of a builtin (`import { connect } from "node:net"`) is bound to a
+   * copy of the module's exports, not to the object the guard patches. The guard calls
+   * `syncBuiltinESMExports()` (`node:module`) so that those copies take the patched
+   * functions too.
    */
-  it("does NOT cover a pre-bound ESM named import — a known, tracked gap", async () => {
+  it("blocks a function bound by an ESM named import", async () => {
     const { connect } = await import("node:net");
-    const socket = connect({ host: "192.0.2.55", port: 1234 });
-    socket.destroy();
-    expect(socket).toBeDefined();
+    expect(() => connect({ host: "192.0.2.55", port: 1234 })).toThrow(/Blocked a connection/);
   });
 
   it("blocks a hostname, before any DNS lookup happens", async () => {
@@ -77,6 +63,122 @@ describe("it refuses a non-loopback destination, whichever API is used", () => {
 
   it("names the destination it refused, so the failure is diagnosable", async () => {
     await expect(fetch("http://192.0.2.1:81/")).rejects.toThrow(/192\.0\.2\.1:81/);
+  });
+});
+
+/**
+ * A DNS query sends the name it asks for to a resolver: egress even when nothing connects
+ * afterwards. `example.invalid` (RFC 2606) cannot resolve, and the guard refuses it before
+ * any query leaves.
+ */
+describe("it refuses a DNS query for a name that is not loopback, on every surface", () => {
+  it("blocks dns.lookup", async () => {
+    const dns = (await import("node:dns")).default;
+    expect(() => dns.lookup("example.invalid", () => {})).toThrow(
+      /Blocked a DNS query for example\.invalid/,
+    );
+  });
+
+  it("blocks dns.lookup bound by an ESM named import", async () => {
+    const { lookup } = await import("node:dns");
+    expect(() => lookup("example.invalid", () => {})).toThrow(/Blocked a DNS query/);
+  });
+
+  it("blocks the module-level resolve functions, which a default resolver binds", async () => {
+    const dns = (await import("node:dns")).default;
+    expect(() => dns.resolve4("example.invalid", () => {})).toThrow(/Blocked a DNS query/);
+    expect(() => dns.resolveTxt("example.invalid", () => {})).toThrow(/Blocked a DNS query/);
+  });
+
+  it("blocks a Resolver of its own", async () => {
+    const dns = (await import("node:dns")).default;
+    expect(() => new dns.Resolver().resolve6("example.invalid", () => {})).toThrow(
+      /Blocked a DNS query/,
+    );
+  });
+
+  it("blocks dns/promises with a rejected promise, as it reports every failure", async () => {
+    const dnsPromises = await import("node:dns/promises");
+    await expect(dnsPromises.lookup("example.invalid")).rejects.toThrow(/Blocked a DNS query/);
+    await expect(dnsPromises.resolveMx("example.invalid")).rejects.toThrow(/Blocked a DNS query/);
+    await expect(new dnsPromises.Resolver().resolve4("example.invalid")).rejects.toThrow(
+      /Blocked a DNS query/,
+    );
+  });
+
+  it("blocks a reverse lookup of an address that is not loopback", async () => {
+    const dns = (await import("node:dns")).default;
+    expect(() => dns.reverse("192.0.2.1", () => {})).toThrow(
+      /Blocked a DNS query for 192\.0\.2\.1/,
+    );
+    expect(() => dns.lookupService("192.0.2.1", 80, () => {})).toThrow(/Blocked a DNS query/);
+  });
+
+  /**
+   * Matched by name, so a query function a later Node adds is wrapped too. Listed here are
+   * the functions that only configure a resolver; every other function must be guarded.
+   */
+  it("wraps every query function node:dns has", async () => {
+    const dns = (await import("node:dns")).default;
+    const configuring = new Set([
+      "Resolver",
+      "getServers",
+      "setServers",
+      "getDefaultResultOrder",
+      "setDefaultResultOrder",
+    ]);
+    const surfaces: Array<[string, object]> = [
+      ["dns", dns],
+      ["dns.promises", dns.promises],
+      ["dns.Resolver.prototype", dns.Resolver.prototype],
+      ["dns.promises.Resolver.prototype", dns.promises.Resolver.prototype],
+    ];
+    const unguarded = surfaces.flatMap(([label, surface]) =>
+      Object.getOwnPropertyNames(surface)
+        .filter((name) => name !== "constructor" && !configuring.has(name))
+        .filter((name) => {
+          const value = (surface as Record<string, unknown>)[name];
+          return typeof value === "function" && value.name !== "guardedQuery";
+        })
+        .map((name) => `${label}.${name}`),
+    );
+    expect(unguarded).toEqual([]);
+  });
+});
+
+describe("it refuses UDP, whatever the destination", () => {
+  it("blocks a datagram to an external host", async () => {
+    const dgram = await import("node:dgram");
+    const socket = dgram.createSocket("udp4");
+    try {
+      expect(() => socket.send("x", 53, "192.0.2.1")).toThrow(
+        /Blocked a UDP datagram to 192\.0\.2\.1:53/,
+      );
+    } finally {
+      socket.close();
+    }
+  });
+
+  it("blocks a datagram to loopback as well, since nothing here sends one", async () => {
+    const dgram = await import("node:dgram");
+    const socket = dgram.createSocket("udp4");
+    try {
+      expect(() => socket.send(Buffer.from("x"), 0, 1, 9, "127.0.0.1")).toThrow(
+        /Blocked a UDP datagram/,
+      );
+    } finally {
+      socket.close();
+    }
+  });
+
+  it("blocks connect, after which send needs no address", async () => {
+    const dgram = await import("node:dgram");
+    const socket = dgram.createSocket("udp6");
+    try {
+      expect(() => socket.connect(53, "2001:db8::1")).toThrow(/Blocked a UDP datagram/);
+    } finally {
+      socket.close();
+    }
   });
 });
 
@@ -91,6 +193,22 @@ describe("it lets real loopback work, or the whole suite would fail", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("allows a DNS lookup of localhost and of an address, which asks no resolver", async () => {
+    const dnsPromises = await import("node:dns/promises");
+    await expect(dnsPromises.lookup("localhost")).resolves.toBeDefined();
+    await expect(dnsPromises.lookup("192.0.2.1")).resolves.toEqual({
+      address: "192.0.2.1",
+      family: 4,
+    });
+  });
+
+  it("allows binding a UDP socket, which sends nothing", async () => {
+    const dgram = await import("node:dgram");
+    const socket = dgram.createSocket("udp4");
+    await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => socket.close(resolve));
   });
 
   it("allows localhost, which resolves to ::1 first on some hosts", async () => {
