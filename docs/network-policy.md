@@ -120,10 +120,12 @@ The file is the CI role's, so a new dependency of first-party code needs the CI 
 An entry names a package, not a version: an update of a `network-free` package does not reach
 the CI role, and a new version that starts using the network is seen only by the runtime guard
 and the `network-isolation` job, and only in code a test runs. Binding entries to versions
-would make every dependency update wait for the CI role, so it is not done. A `network-free`
-entry is a reader's judgement of one version, not a scan of the package and everything it
-depends on; a native module such as `@matrix-org/matrix-sdk-crypto-nodejs` is
-seen only by the `network-isolation` job.
+would make every dependency update wait for the CI role, so it is not done. The same holds for
+a package changed in place: `patchedDependencies` in `pnpm-workspace.yaml` applies a patch to
+its files, and `packageExtensions` adds dependencies to its package.json, and neither reaches
+the CI role or netcheck. A `network-free` entry is a reader's judgement of one version, not a
+scan of the package and everything it depends on; a native module such as
+`@matrix-org/matrix-sdk-crypto-nodejs` is seen only by the `network-isolation` job.
 
 ## Enforcement
 
