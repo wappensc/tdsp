@@ -94,7 +94,9 @@ const BUILTINS = new Set(builtinModules.map((name) => name.replace(/^node:/, "")
 
 /**
  * Packages from npm that cannot be imported without the ability to talk to a network.
- * A subpath matches too (`ws/lib/websocket`): it reaches the same sockets.
+ * A subpath matches too (`ws/lib/websocket`): it reaches the same sockets. This list holds
+ * for every caller, whether or not it passes a list of packages (`ScanOptions`), and outranks
+ * an entry of that list that calls one of them network-free.
  */
 const FORBIDDEN_PACKAGES = new Set([
   // The HTTP client behind Node's own `fetch`, importable on its own.
@@ -116,7 +118,13 @@ const FORBIDDEN_PACKAGES = new Set([
   "nodemailer",
 ]);
 
-type ModuleClass = "allowed" | "network" | "unreadable" | "unknown";
+function isForbiddenPackage(specifier: string): boolean {
+  return [...FORBIDDEN_PACKAGES].some(
+    (name) => specifier === name || specifier.startsWith(`${name}/`),
+  );
+}
+
+type ModuleClass = "allowed" | "network" | "unreadable" | "unlisted";
 
 /** The npm package a bare specifier names: `ws` of `ws/lib/websocket`, `@a/b` of `@a/b/c`. */
 function packageName(specifier: string): string {
@@ -124,7 +132,7 @@ function packageName(specifier: string): string {
   return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? specifier);
 }
 
-function classifyModule(specifier: string, packages?: ReadonlySet<string>): ModuleClass {
+function classifyModule(specifier: string, options: ScanOptions): ModuleClass {
   // A module whose source is the specifier itself: code no scan reads.
   if (/^(data|blob):/i.test(specifier)) {
     return "unreadable";
@@ -141,22 +149,29 @@ function classifyModule(specifier: string, packages?: ReadonlySet<string>): Modu
     }
     return NETWORK_FREE_BUILTINS.has(bare) ? "allowed" : "network";
   }
-  for (const name of FORBIDDEN_PACKAGES) {
-    if (bare === name || bare.startsWith(`${name}/`)) {
-      return "network";
-    }
+  // A path is first-party code, which the scan reads where it lies.
+  if (/^\.{0,2}\//.test(specifier)) {
+    return "allowed";
   }
-  // A bare name that is no declared package may be a builtin of a later Node, which this
-  // Node's `builtinModules` does not list; it fails closed, as an unknown `node:` name does.
-  if (
-    packages !== undefined &&
-    !/^[./#]/.test(specifier) &&
-    !/^[a-z][a-z0-9+.-]*:/i.test(specifier) &&
-    !packages.has(packageName(specifier))
-  ) {
-    return "unknown";
+  const { packages, firstParty } = options;
+  const forbidden = isForbiddenPackage(bare);
+  // The workspace's own packages are scanned themselves, by name and by subpath.
+  if (!forbidden && firstParty?.has(packageName(specifier))) {
+    return "allowed";
   }
-  return "allowed";
+  if (packages === undefined) {
+    return forbidden ? "network" : "allowed";
+  }
+  // Only a name the list carries as written: a subpath of a listed package may reach what
+  // the package's main entry does not, so it is read and listed on its own. Whatever else
+  // remains (a package nobody has read, a `#` import that package.json maps to anything, a
+  // builtin of a later Node that this Node does not know) fails closed.
+  options.imported?.add(specifier);
+  const kind = packages.get(specifier);
+  if (kind === undefined) {
+    return "unlisted";
+  }
+  return forbidden || kind === "network" ? "network" : "allowed";
 }
 
 /**
@@ -222,6 +237,11 @@ export interface NetworkFinding {
    * reviewer cannot read what the grant would cover either.
    */
   readonly unreadable?: true;
+  /**
+   * A module that the list of packages (`ScanOptions`) does not name. No grant makes it
+   * acceptable: no one has read whether it reaches the network.
+   */
+  readonly unlisted?: true;
 }
 
 export interface PolicyGrant {
@@ -231,8 +251,24 @@ export interface PolicyGrant {
   readonly reason: string;
 }
 
+/**
+ * What an npm package does to the code that imports it: `network`, it can reach the network,
+ * so the file needs a grant as for a builtin like `node:net`; `network-free`, it cannot.
+ */
+export type PackageKind = "network" | "network-free";
+
+const PACKAGE_KINDS: readonly PackageKind[] = ["network", "network-free"];
+
+/** An npm package first-party code imports, as read by the CI role: one module specifier. */
+export interface PackageEntry {
+  readonly name: string;
+  readonly kind: PackageKind;
+  readonly reason: string;
+}
+
 export interface NetworkPolicy {
   readonly grants: readonly PolicyGrant[];
+  readonly packages: readonly PackageEntry[];
 }
 
 /**
@@ -253,11 +289,20 @@ const ZONE_A_PREFIX = "packages/";
 
 export interface ScanOptions {
   /**
-   * The npm packages the scanned code may import: every name and dependency its
-   * package.json files declare. Given, a bare specifier that is neither one of them nor a
-   * builtin this Node knows is a finding. Left out, such a specifier passes.
+   * The modules from npm the scanned code may import, by specifier as written, each marked
+   * as network-policy.json's `packages` marks it. Given, a specifier that is no path, no
+   * builtin and no first-party package is a finding unless this names it, and one it marks
+   * `network` is a finding as a builtin like `node:net` is. Left out, only the packages
+   * netcheck itself knows to reach the network are findings.
    */
-  readonly packages?: ReadonlySet<string>;
+  readonly packages?: ReadonlyMap<string, PackageKind>;
+  /**
+   * The names of the scanned code's own packages: importing one, or a subpath of one, is
+   * no finding, since the scan reads that package's source itself.
+   */
+  readonly firstParty?: ReadonlySet<string>;
+  /** Filled with every specifier the scan looked up in `packages`, listed or not. */
+  readonly imported?: Set<string>;
 }
 
 /** Finds every network primitive actually used as code in one source file. */
@@ -322,15 +367,11 @@ export function scanSource(
       findings.push({ line: lineOf(node), api: api("<computed>"), unreadable: true });
       return;
     }
-    const kind = classifyModule(text, options.packages);
+    const kind = classifyModule(text, options);
     if (kind === "network") {
       findings.push({ line: lineOf(node), api: api(`"${text}"`) });
-    } else if (kind === "unknown") {
-      findings.push({
-        line: lineOf(node),
-        api: `${api(`"${text}"`)}, neither a declared package nor a builtin this Node knows`,
-        unreadable: true,
-      });
+    } else if (kind === "unlisted") {
+      findings.push({ line: lineOf(node), api: api(`"${text}"`), unlisted: true });
     } else if (kind === "unreadable") {
       const shown = text.length > 40 ? `${text.slice(0, 40)}…` : text;
       findings.push({ line: lineOf(node), api: api(`"${shown}"`), unreadable: true });
@@ -1030,8 +1071,8 @@ export interface CheckInput {
   /** Repo-relative path → file contents, for every non-test source file. */
   readonly files: ReadonlyMap<string, string>;
   readonly policy: NetworkPolicy;
-  /** The npm packages the code may import (`collectPackages`); see `ScanOptions`. */
-  readonly packages?: ReadonlySet<string>;
+  /** The workspace's own package names (`collectWorkspacePackages`); see `ScanOptions`. */
+  readonly firstParty?: ReadonlySet<string>;
 }
 
 /**
@@ -1039,9 +1080,11 @@ export interface CheckInput {
  * double opt-out can fail to line up. An empty array means the promise
  * holds as far as static analysis can tell.
  */
-export function checkPolicy({ files, policy, packages }: CheckInput): string[] {
+export function checkPolicy({ files, policy, firstParty = new Set() }: CheckInput): string[] {
   const violations: string[] = [];
   const grantsByFile = new Map<string, PolicyGrant>();
+  const packages = checkPackages(policy, firstParty, violations);
+  const imported = new Set<string>();
 
   for (const grant of policy.grants) {
     if (grantsByFile.has(grant.file)) {
@@ -1082,13 +1125,18 @@ export function checkPolicy({ files, policy, packages }: CheckInput): string[] {
   }
 
   for (const [file, source] of files) {
-    const scanned = scanSource(source, file, { packages });
+    const scanned = scanSource(source, file, { packages, firstParty, imported });
     for (const finding of scanned.filter((f) => f.unreadable)) {
       violations.push(
         `${file}: line ${finding.line} uses ${finding.api}, which no scan or reviewer can read — name the global or the module literally`,
       );
     }
-    const findings = scanned.filter((f) => !f.unreadable);
+    for (const finding of scanned.filter((f) => f.unlisted)) {
+      violations.push(
+        `${file}: line ${finding.line} uses ${finding.api}, which the "packages" of network-policy.json do not list — whether it reaches the network has to be read and recorded there first`,
+      );
+    }
+    const findings = scanned.filter((f) => !f.unreadable && !f.unlisted);
     const grant = grantsByFile.get(file);
     const annotation = readAnnotation(source);
 
@@ -1127,7 +1175,65 @@ export function checkPolicy({ files, policy, packages }: CheckInput): string[] {
     }
   }
 
+  for (const name of packages.keys()) {
+    if (!imported.has(name)) {
+      violations.push(
+        `${name}: has a "packages" entry but no scanned source file imports it — remove the stale entry`,
+      );
+    }
+  }
+
   return violations;
+}
+
+/**
+ * Checks the `packages` of the policy and returns them as a scan reads them. An entry the
+ * list cannot hold is reported and left out, so the imports it would cover fail as unlisted.
+ */
+function checkPackages(
+  policy: NetworkPolicy,
+  firstParty: ReadonlySet<string>,
+  violations: string[],
+): Map<string, PackageKind> {
+  const packages = new Map<string, PackageKind>();
+  if (!Array.isArray(policy.packages)) {
+    violations.push(
+      'network-policy.json: has no "packages" list, so every npm package the code imports fails as unlisted',
+    );
+    return packages;
+  }
+  for (const entry of policy.packages) {
+    const problems: string[] = [];
+    if (packages.has(entry.name)) {
+      problems.push("listed twice in the packages of network-policy.json");
+    }
+    if (!PACKAGE_KINDS.includes(entry.kind)) {
+      problems.push(`unknown kind "${entry.kind}", neither network nor network-free`);
+    }
+    if (!entry.reason || entry.reason.trim().length < 20) {
+      problems.push(`needs a real written justification, not "${entry.reason ?? ""}"`);
+    }
+    const bare = entry.name.replace(/^node:/, "");
+    if (entry.name.startsWith("node:") || BUILTINS.has(bare)) {
+      problems.push("is one of Node's builtins, which netcheck's own list decides");
+    }
+    if (/^\.{0,2}\//.test(entry.name)) {
+      problems.push("is a path, first-party code the scan reads itself");
+    }
+    if (firstParty.has(packageName(entry.name))) {
+      problems.push("is the workspace's own package, whose source the scan reads itself");
+    }
+    if (entry.kind === "network-free" && isForbiddenPackage(bare)) {
+      problems.push("reaches the network whatever the entry says");
+    }
+    for (const problem of problems) {
+      violations.push(`${entry.name}: ${problem}`);
+    }
+    if (problems.length === 0) {
+      packages.set(entry.name, entry.kind);
+    }
+  }
+  return packages;
 }
 
 /** Source globs the scanner covers. Tests are excluded — see the module comment. */
@@ -1152,37 +1258,23 @@ export function collectSourceFiles(repoRoot: string): Map<string, string> {
   return files;
 }
 
-/** The package.json files of the workspace: the root's, every package's and every bridge's. */
-export const PACKAGE_GLOBS = ["package.json", "packages/*/package.json", "bridges/*/package.json"];
+/** The package.json files of the workspace's own packages, whose source the scan reads. */
+export const PACKAGE_GLOBS = ["packages/*/package.json", "bridges/*/package.json"];
 
-/** Every package name and dependency the workspace's package.json files declare. */
-export function collectPackages(repoRoot: string): Set<string> {
-  const packages = new Set<string>();
+/** The names of the workspace's own packages. */
+export function collectWorkspacePackages(repoRoot: string): Set<string> {
+  const names = new Set<string>();
   for (const glob of PACKAGE_GLOBS) {
     for (const relative of globSync(glob, { cwd: repoRoot })) {
-      const manifest = JSON.parse(readFileSync(`${repoRoot}/${relative}`, "utf8")) as Record<
-        string,
-        unknown
-      >;
+      const manifest = JSON.parse(readFileSync(`${repoRoot}/${relative}`, "utf8")) as {
+        name?: unknown;
+      };
       if (typeof manifest.name === "string") {
-        packages.add(manifest.name);
-      }
-      for (const field of [
-        "dependencies",
-        "devDependencies",
-        "peerDependencies",
-        "optionalDependencies",
-      ]) {
-        const declared = manifest[field];
-        if (declared !== null && typeof declared === "object") {
-          for (const name of Object.keys(declared)) {
-            packages.add(name);
-          }
-        }
+        names.add(manifest.name);
       }
     }
   }
-  return packages;
+  return names;
 }
 
 export function main(repoRoot: string): number {
@@ -1190,7 +1282,11 @@ export function main(repoRoot: string): number {
     readFileSync(`${repoRoot}/network-policy.json`, "utf8"),
   ) as NetworkPolicy;
   const files = collectSourceFiles(repoRoot);
-  const violations = checkPolicy({ files, policy, packages: collectPackages(repoRoot) });
+  const violations = checkPolicy({
+    files,
+    policy,
+    firstParty: collectWorkspacePackages(repoRoot),
+  });
 
   if (violations.length > 0) {
     console.error(`netcheck: ${violations.length} network-egress policy violation(s):\n`);

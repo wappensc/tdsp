@@ -2,9 +2,10 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   checkPolicy,
-  collectPackages,
   collectSourceFiles,
+  collectWorkspacePackages,
   type NetworkPolicy,
+  type PackageKind,
   readAnnotation,
   scanSource,
 } from "./netcheck.ts";
@@ -419,20 +420,6 @@ describe("scanSource — the global object and loaders, further forms", () => {
     ]);
   });
 
-  it("finds a module that is neither a declared package nor a builtin this Node knows", () => {
-    const packages = new Set(["ws-free-lib"]);
-    expect(scanSource('import x from "quic";', "x.ts", { packages })).toEqual([
-      {
-        line: 1,
-        api: 'import "quic", neither a declared package nor a builtin this Node knows',
-        unreadable: true,
-      },
-    ]);
-    expect(scanSource('import x from "ws-free-lib/sub";', "x.ts", { packages })).toEqual([]);
-    expect(scanSource('import x from "./local.js";', "x.ts", { packages })).toEqual([]);
-    expect(scanSource('import x from "quic";', "x.ts")).toEqual([]);
-  });
-
   it("takes a Worker with eval: false for a Worker, not for code from a string", () => {
     expect(scanSource('new Worker("w.js", { type: "module", eval: false });')).toEqual([
       { line: 1, api: "Worker" },
@@ -481,6 +468,69 @@ describe("readAnnotation", () => {
   });
 });
 
+describe("scanSource — npm packages, given a list of them", () => {
+  const packages = new Map<string, PackageKind>([
+    ["quiet-lib", "network-free"],
+    ["chatty-lib", "network"],
+    ["ws", "network-free"],
+  ]);
+  const firstParty = new Set(["@tdsp/own"]);
+  const scan = (source: string) => scanSource(source, "x.ts", { packages, firstParty });
+
+  it.each([
+    ['import x from "axios";', 'import "axios"'],
+    ['const x = require("node-fetch");', 'require("node-fetch")'],
+    ['await import("mqtt");', 'import("mqtt")'],
+    ['export { x } from "got";', 'export from "got"'],
+    ['import x from "quiet-lib/sub";', 'import "quiet-lib/sub"'],
+    ['import x from "#internal";', 'import "#internal"'],
+    ['import x from "quic";', 'import "quic"'],
+    ['import x from "file:///tmp/m.js";', 'import "file:///tmp/m.js"'],
+  ])("finds a module the list does not name: %s", (source, api) => {
+    expect(scan(source)).toEqual([{ line: 1, api, unlisted: true }]);
+  });
+
+  it("lets a module the list marks network-free pass, by its name as written", () => {
+    expect(scan('import x from "quiet-lib";')).toEqual([]);
+  });
+
+  it("finds a module the list marks network, as it finds node:net", () => {
+    expect(scan('import x from "chatty-lib";')).toEqual([{ line: 1, api: 'import "chatty-lib"' }]);
+  });
+
+  it("finds a package it knows to reach the network, whatever the list says", () => {
+    expect(scan('import x from "ws";')).toEqual([{ line: 1, api: 'import "ws"' }]);
+  });
+
+  it("lets paths and the workspace's own packages pass, subpaths included", () => {
+    expect(scan('import a from "./local.js"; import b from "../up.js";')).toEqual([]);
+    expect(scan('import a from "@tdsp/own"; import b from "@tdsp/own/contract";')).toEqual([]);
+  });
+
+  it("lets a type-only import pass, since it reaches nothing at runtime", () => {
+    expect(scan('import type { X } from "axios";')).toEqual([]);
+  });
+
+  it("records every module it looked up in the list, listed or not", () => {
+    const imported = new Set<string>();
+    scanSource(
+      'import a from "quiet-lib"; import b from "axios"; import c from "./x.js";',
+      "x.ts",
+      {
+        packages,
+        firstParty,
+        imported,
+      },
+    );
+    expect([...imported].sort()).toEqual(["axios", "quiet-lib"]);
+  });
+
+  it("without a list, finds only the packages it knows to reach the network", () => {
+    expect(scanSource('import x from "axios";')).toEqual([]);
+    expect(scanSource('import x from "ws";')).toEqual([{ line: 1, api: 'import "ws"' }]);
+  });
+});
+
 const GRANTED = {
   file: "infra/example-server/server.ts",
   zone: "A",
@@ -488,8 +538,14 @@ const GRANTED = {
   reason: "A long enough written justification to satisfy the policy check.",
 } as const;
 
-function check(files: Record<string, string>, policy: NetworkPolicy): string[] {
-  return checkPolicy({ files: new Map(Object.entries(files)), policy });
+function check(
+  files: Record<string, string>,
+  policy: Omit<NetworkPolicy, "packages"> & Partial<NetworkPolicy>,
+): string[] {
+  return checkPolicy({
+    files: new Map(Object.entries(files)),
+    policy: { packages: [], ...policy },
+  });
 }
 
 describe("checkPolicy — both halves of the double opt-out are required", () => {
@@ -595,6 +651,79 @@ describe("checkPolicy — the zone rules outrank whatever an entry claims", () =
   });
 });
 
+describe("checkPolicy — every npm package the code imports is listed and read", () => {
+  const entry = (name: string, kind: PackageKind, reason: string = GRANTED.reason) => ({
+    name,
+    kind,
+    reason,
+  });
+
+  it("passes a listed network-free package without a grant", () => {
+    expect(
+      check(
+        { "infra/x/a.ts": 'import x from "quiet-lib";' },
+        { grants: [], packages: [entry("quiet-lib", "network-free")] },
+      ),
+    ).toEqual([]);
+  });
+
+  it("refuses an unlisted package, even in a file with a grant", () => {
+    const violations = check(
+      { [GRANTED.file]: `${withAnnotation()}\nimport x from "axios";` },
+      { grants: [GRANTED] },
+    );
+    expect(violations).toEqual([
+      `${GRANTED.file}: line 3 uses import "axios", which the "packages" of network-policy.json do not list — whether it reaches the network has to be read and recorded there first`,
+    ]);
+  });
+
+  it("needs a grant for a package listed as network, as for a builtin", () => {
+    const violations = check(
+      { "infra/x/a.ts": 'import x from "chatty-lib";' },
+      { grants: [], packages: [entry("chatty-lib", "network")] },
+    );
+    expect(violations.join("\n")).toContain(
+      "neither an annotation nor a network-policy.json entry",
+    );
+  });
+
+  it("rejects an entry no scanned file imports", () => {
+    const violations = check({}, { grants: [], packages: [entry("gone-lib", "network-free")] });
+    expect(violations).toEqual([
+      'gone-lib: has a "packages" entry but no scanned source file imports it — remove the stale entry',
+    ]);
+  });
+
+  it.each([
+    [[entry("a-lib", "network-free"), entry("a-lib", "network-free")], "listed twice"],
+    [[entry("a-lib", "sometimes" as PackageKind)], 'unknown kind "sometimes"'],
+    [[entry("a-lib", "network-free", "fine")], "needs a real written justification"],
+    [[entry("node:net", "network-free")], "one of Node's builtins"],
+    [[entry("dns", "network-free")], "one of Node's builtins"],
+    [[entry("./a-lib.js", "network-free")], "is a path"],
+    [[entry("@tdsp/own/sub", "network-free")], "the workspace's own package"],
+    [[entry("undici", "network-free")], "reaches the network whatever the entry says"],
+    [[entry("ws/lib/websocket", "network-free")], "reaches the network whatever the entry says"],
+  ])("refuses an entry the list cannot hold: %j", (packages, expected) => {
+    const violations = checkPolicy({
+      files: new Map([["infra/x/a.ts", `import x from ${JSON.stringify(packages[0]?.name)};`]]),
+      policy: { grants: [], packages },
+      firstParty: new Set(["@tdsp/own"]),
+    });
+    expect(violations.join("\n")).toContain(expected);
+  });
+
+  it("refuses a policy without a packages list, and fails every package import", () => {
+    const violations = checkPolicy({
+      files: new Map([["infra/x/a.ts", 'import x from "quiet-lib";']]),
+      policy: { grants: [] } as unknown as NetworkPolicy,
+    });
+    expect(violations).toHaveLength(2);
+    expect(violations[0]).toContain('has no "packages" list');
+    expect(violations[1]).toContain('import "quiet-lib"');
+  });
+});
+
 function withAnnotation(): string {
   return '// network-policy: loopback\nawait fetch("http://127.0.0.1:1");';
 }
@@ -616,7 +745,7 @@ describe("the repository itself", () => {
       checkPolicy({
         files: collectSourceFiles(repoRoot),
         policy,
-        packages: collectPackages(repoRoot),
+        firstParty: collectWorkspacePackages(repoRoot),
       }),
     ).toEqual([]);
   });
@@ -625,9 +754,10 @@ describe("the repository itself", () => {
     expect(collectSourceFiles(repoRoot).size).toBeGreaterThan(20);
   });
 
-  it("reads the declared packages, so the unknown-module rule has something to compare", () => {
-    const packages = collectPackages(repoRoot);
-    expect(packages).toContain("typescript");
-    expect(packages).toContain("@tdsp/document-protocol");
+  it("reads the workspace's own packages, and only those, as first-party", () => {
+    const firstParty = collectWorkspacePackages(repoRoot);
+    expect(firstParty).toContain("@tdsp/document-protocol");
+    expect(firstParty).toContain("@tdsp/email-bridge");
+    expect(firstParty).not.toContain("typescript");
   });
 });

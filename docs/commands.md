@@ -18,7 +18,8 @@ Run from the repo root:
   the profile and the transport contract never depend on a concrete adapter, and no
   package imports a transport library (except in its own `*.test.ts`/`*.bench.ts`).
 - `pnpm run netcheck` — every network primitive needs an annotation at the code site and a
-  `network-policy.json` entry. `pnpm run verify:network` — netcheck, depcruise and the
+  `network-policy.json` entry, and every npm package the code imports an entry under
+  `packages` there. `pnpm run verify:network` — netcheck, depcruise and the
   network guard's tests in one go.
 - `pnpm run licenses:check` — every distributed dependency recorded in
   `third-party-licenses.json`, and every license (development tools and external programs

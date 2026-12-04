@@ -1,10 +1,11 @@
 ---
 title: "Network-egress policy"
-summary: "Which network connections the reference implementation may open — loopback only for packages, tools and test infrastructure, one configured messenger endpoint for a bridge — the double opt-out that allows one, and the checks that enforce it."
+summary: "Which network connections the reference implementation may open — loopback only for packages, tools and test infrastructure, one configured messenger endpoint for a bridge — the double opt-out that allows one, the list of npm packages the code may import, and the checks that enforce it."
 read_when:
   - "Adding or changing code that opens a network connection"
   - "netcheck, the Vitest network guard or the network-isolation job fails"
   - "Changing network-policy.json"
+  - "Adding an npm package that a package, bridge, tool or test infrastructure file imports"
 ---
 
 # Network-egress policy
@@ -73,13 +74,38 @@ an annotation fails; a file with a network primitive and neither fails; an entry
 annotation that name different classes fail. The point is that weakening the promise is
 never a one-line change someone makes in passing.
 
+### The npm packages the code imports
+
+A package from npm can reach the network inside its own code, where no scan of this
+repository looks. So `network-policy.json` also lists, under `packages`, every module from
+npm that a scanned file imports, by its specifier as written, each with a kind and the
+reason a reader found:
+
+- `network` — it can reach the network: a file that imports it needs the double opt-out,
+  as for `node:net`;
+- `network-free` — it cannot.
+
+An import the list does not name fails, in a file with a grant too: no one has read what
+it reaches. A subpath (`pkg/sub`) is a module of its own and is listed on its own, since it
+may reach what the package's main entry does not; so is a `#` import, which package.json
+can map to anything. Not listed are paths, Node's builtins (netcheck's own list decides
+those) and the workspace's own `@tdsp/*` packages, whose source the scan reads itself;
+`*.test.ts` files are not scanned, so a package only tests import needs no entry. An entry
+no scanned file imports fails as stale. The packages netcheck itself knows to reach the
+network (`ws`, `undici`, `nodemailer`, …) stay a finding whatever an entry says.
+
+The file is the CI role's, so a new dependency of first-party code needs the CI role once.
+A `network-free` entry is a reader's judgement of one version, not a scan of the package and
+everything it depends on; a native module such as `@matrix-org/matrix-sdk-crypto-nodejs` is
+seen only by the `network-isolation` job.
+
 ## Enforcement
 
 No single check is enough; each covers what the others cannot see (SPECIFICATION.md SEC-1).
 
 | Layer | Catches | Blind to |
 | --- | --- | --- |
-| `pnpm run netcheck` ([tools/netcheck.ts](../tools/netcheck.ts)) — a static scanner | Network primitives in first-party source, including ambient globals such as `fetch` and `WebSocket` that no import reveals, in the forms listed under [What netcheck reads](#what-netcheck-reads); what no one can read fails whatever the policy says | Third-party code; programs a file starts (below); the forms listed there as unseen; anything else computed at runtime |
+| `pnpm run netcheck` ([tools/netcheck.ts](../tools/netcheck.ts)) — a static scanner | Network primitives in first-party source, including ambient globals such as `fetch` and `WebSocket` that no import reveals, in the forms listed under [What netcheck reads](#what-netcheck-reads); what no one can read fails whatever the policy says; an npm package the policy does not list | Third-party code beyond what its entry in `packages` records; programs a file starts (below); the forms listed there as unseen; anything else computed at runtime |
 | `pnpm run depcruise` ([.dependency-cruiser.cjs](../.dependency-cruiser.cjs)) | The engine, the profile or the port interface depending on a concrete adapter; any package importing a transport module (`net`, `http`, `tls`, `ws`, `y-websocket`, …) | Ambient globals; third-party internals |
 | The Vitest runtime guard ([tools/network-guard.ts](../tools/network-guard.ts)) | Any JavaScript connection attempt during a test, **third-party libraries included**: it patches `net.Socket.prototype.connect`, which a global `fetch()` passes through too, and refuses any non-loopback TCP destination. It also refuses a DNS query for a name that is not loopback, through `node:dns` or `node:dns/promises`, and any UDP datagram from `node:dgram`, loopback included, since nothing here sends one | Native modules; programs a test starts; code no test exercises |
 | A `connect-src` Content Security Policy | Any connection a browser page attempts, at real runtime | Only covers the browser; this repository ships no page, so setting it is the application's part (for example `connect-src 'self' http://127.0.0.1:*`) |
@@ -122,8 +148,9 @@ in these forms:
   `module.require`, `process.getBuiltinModule`, `import x = require()` or re-exported with
   `export … from`, and a module loaded from an `http:` or `https:` URL. Of Node's builtins
   only those on a list of network-free ones pass, so one a later Node adds is a finding until
-  someone reads it. A bare name that is neither declared in a package.json of the workspace
-  nor a builtin of the Node running the scan fails too: it may be a builtin of a later Node.
+  someone reads it. A module from npm is a finding when `packages` marks it `network`, and
+  fails when `packages` does not list it ([above](#the-npm-packages-the-code-imports)); a
+  bare name that a later Node knows as a builtin and this one does not fails that way too.
 
 **Unreadable, whatever the policy says,** because no reviewer can tell what they reach: a
 computed key on the global object or in a destructuring of it; a module specifier that is
@@ -162,6 +189,12 @@ rather than calling `pnpm run ci`, so a check has to be registered in both place
 meta-test ([tools/netcheck-wiring.test.ts](../tools/netcheck-wiring.test.ts)) asserts that
 the guard is wired into `vitest.config.ts`, that the blocking job runs netcheck, and that
 no `continue-on-error` has crept onto it.
+
+## Adding a dependency
+
+A new npm package that a scanned file imports needs an entry under `packages`, with the kind
+and the reason, in the same pull request; the CI role reviews it. Read what the package
+reaches first: its own requires of Node's network modules and the packages it depends on.
 
 ## Adding a network connection
 
