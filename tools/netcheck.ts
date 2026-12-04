@@ -471,14 +471,12 @@ export function scanSource(
       });
     }
     // `(function () {}).constructor("return fetch")()` reaches the Function constructor
-    // without its name. `new this.constructor(…)` in a class builds an instance of it.
+    // without its name. `new this.constructor(…)` in a class's own code builds another
+    // instance of the class; `this` elsewhere is whatever a caller binds.
     if (
       (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
-      ts.isPropertyAccessExpression(skipParentheses(node.expression)) &&
-      (skipParentheses(node.expression) as ts.PropertyAccessExpression).name.text ===
-        "constructor" &&
-      (skipParentheses(node.expression) as ts.PropertyAccessExpression).expression.kind !==
-        ts.SyntaxKind.ThisKeyword
+      isConstructorAccess(node.expression) &&
+      !(ts.isNewExpression(node) && isClassInstanceConstructor(node.expression))
     ) {
       findings.push({ line: lineOf(node), api: ".constructor(…)", unreadable: true });
     }
@@ -546,6 +544,46 @@ function isOnlyCompared(node: ts.Node): boolean {
     return true;
   }
   return operator === ts.SyntaxKind.InstanceOfKeyword && parent.right === current;
+}
+
+function isConstructorAccess(callee: ts.Expression): boolean {
+  const node = skipParentheses(callee);
+  return ts.isPropertyAccessExpression(node) && node.name.text === "constructor";
+}
+
+/**
+ * `this.constructor` where `this` is a class's instance: in a method, accessor, constructor,
+ * field or static block of a class, with only arrow functions in between, which keep the
+ * class's `this`. In a `function` or an object literal's method, `this` is whatever a
+ * caller binds with `.call`, a function among them.
+ */
+function isClassInstanceConstructor(callee: ts.Expression): boolean {
+  const node = skipParentheses(callee);
+  if (!ts.isPropertyAccessExpression(node) || node.expression.kind !== ts.SyntaxKind.ThisKeyword) {
+    return false;
+  }
+  let scope: ts.Node | undefined = node.parent;
+  while (scope !== undefined) {
+    if (ts.isArrowFunction(scope)) {
+      scope = scope.parent;
+      continue;
+    }
+    if (
+      ts.isMethodDeclaration(scope) ||
+      ts.isConstructorDeclaration(scope) ||
+      ts.isGetAccessorDeclaration(scope) ||
+      ts.isSetAccessorDeclaration(scope) ||
+      ts.isPropertyDeclaration(scope) ||
+      ts.isClassStaticBlockDeclaration(scope)
+    ) {
+      return ts.isClassLike(scope.parent);
+    }
+    if (ts.isFunctionLike(scope) || ts.isSourceFile(scope)) {
+      return false;
+    }
+    scope = scope.parent;
+  }
+  return false;
 }
 
 function skipParentheses(node: ts.Expression): ts.Expression {

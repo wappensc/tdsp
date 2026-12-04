@@ -126,11 +126,11 @@ in these forms:
   nor a builtin of the Node running the scan fails too: it may be a builtin of a later Node.
 
 **Unreadable, whatever the policy says,** because no reviewer can tell what they reach: a
-computed key on the global object or in a destructuring of it; a module specifier that is not
-a literal; `eval` and the `Function` constructor other than in `===`, `!==` or on the right of
-`instanceof`; `node:vm`; a
-`data:` or `blob:` module; `.constructor(…)` called or built with `new`, except on `this`; a
-`Worker` with `eval`; `setTimeout` or `setInterval` with a string; `process.binding`,
+computed key on the global object or in a destructuring of it; a module specifier that is
+not a literal; `eval` and the `Function` constructor other than in `===`, `!==` or on the
+right of `instanceof`; `node:vm`; a `data:` or `blob:` module; `.constructor(…)` called or
+built with `new`, except `new this.constructor(…)` in a class's own code; a `Worker` with
+`eval`; `setTimeout` or `setInterval` with a string; `process.binding`,
 `process._linkedBinding`, `process.dlopen` and `Module._load`; and a loader (`require`,
 `createRequire`, `getBuiltinModule`) passed on, stored or assigned instead of called.
 
@@ -139,7 +139,9 @@ a literal; `eval` and the `Function` constructor other than in `===`, `!==` or o
 - the global object passed to a function or assigned after its declaration
   (`f(window)`, `let g; g = globalThis`), and a key read from it inside that function;
 - a `Worker`'s options or a timer's argument held in a variable;
-- `.constructor` read without a call and called elsewhere.
+- `.constructor` read without a call and called elsewhere;
+- a class's method that a caller runs on another `this` (`C.prototype.m.call(f)`), so that
+  its `new this.constructor(…)` builds from that `this`.
 
 These would need a type-aware or data-flow analysis, and a rule that refused every use of the
 global object as a value would also refuse the global-object checks bundled libraries make

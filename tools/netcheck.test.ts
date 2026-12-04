@@ -383,6 +383,20 @@ describe("scanSource — the global object and loaders, further forms", () => {
     ['(function () {}).constructor("return fetch")();', ".constructor(…)"],
     ['new (async () => {}).constructor("return fetch");', ".constructor(…)"],
     ['Object.getPrototypeOf(function* () {}).constructor("x");', ".constructor(…)"],
+    [
+      '(function () { return this.constructor("return fetch")(); }).call(() => {});',
+      ".constructor(…)",
+    ],
+    [
+      '(function () { return new this.constructor("return fetch")(); }).call(f);',
+      ".constructor(…)",
+    ],
+    ['const o = { m() { return new this.constructor("x"); } };', ".constructor(…)"],
+    ['class C { m() { return this.constructor("x"); } }', ".constructor(…)"],
+    [
+      'class C { m() { return function () { return new this.constructor("x"); }; } }',
+      ".constructor(…)",
+    ],
     ['new Worker("w.js", { eval: true });', "Worker with eval"],
     ['setTimeout("fetch(u)", 10);', "setTimeout(<string>)"],
     ["window.setInterval(`fetch(u)`, 10);", "window.setInterval(<string>)"],
@@ -417,7 +431,11 @@ describe("scanSource — the global object and loaders, further forms", () => {
     expect(
       scanSource(`
         const C = this.constructor;
-        const copy = new this.constructor(value);
+        class Copyable {
+          copy() { return new this.constructor(this.value); }
+          map() { return items.map((item) => new this.constructor(item)); }
+          static of = () => new this.constructor();
+        }
         const name = request.constructor.name;
         if (a.constructor === b.constructor) {}
         setTimeout(resolve, 10);
