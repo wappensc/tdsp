@@ -79,7 +79,7 @@ No single check is enough; each covers what the others cannot see (SPECIFICATION
 
 | Layer | Catches | Blind to |
 | --- | --- | --- |
-| `pnpm run netcheck` ([tools/netcheck.ts](../tools/netcheck.ts)) — a static scanner | Network primitives in first-party source, including ambient globals such as `fetch` and `WebSocket` that no import reveals, also as a property of `globalThis`, `window`, `self` or `global`, and network modules loaded by `import()`, `require`, `createRequire`, `process.getBuiltinModule` or re-exported. Of Node's builtins only those listed as network-free pass, so one a later Node adds is a finding until someone reads it. What no one can read fails whatever the policy says: a computed key on the global object, a module specifier that is not a literal, `eval` and the `Function` constructor (except in `===`, `!==` and on the right of `instanceof`, as in `x instanceof Function`), `node:vm`, and a `data:` or `blob:` module | Third-party code; programs a file starts and code it runs in a worker (below); loaders reached through the DOM, such as an element's `src` or a CSS `url()`; anything else computed at runtime |
+| `pnpm run netcheck` ([tools/netcheck.ts](../tools/netcheck.ts)) — a static scanner | Network primitives in first-party source, including ambient globals such as `fetch` and `WebSocket` that no import reveals, in the forms listed under [What netcheck reads](#what-netcheck-reads); what no one can read fails whatever the policy says | Third-party code; programs a file starts (below); the forms listed there as unseen; anything else computed at runtime |
 | `pnpm run depcruise` ([.dependency-cruiser.cjs](../.dependency-cruiser.cjs)) | The engine, the profile or the port interface depending on a concrete adapter; any package importing a transport module (`net`, `http`, `tls`, `ws`, `y-websocket`, …) | Ambient globals; third-party internals |
 | The Vitest runtime guard ([tools/network-guard.ts](../tools/network-guard.ts)) | Any JavaScript connection attempt during a test, **third-party libraries included**: it patches `net.Socket.prototype.connect`, which a global `fetch()` passes through too, and refuses any non-loopback TCP destination. It also refuses a DNS query for a name that is not loopback, through `node:dns` or `node:dns/promises`, and any UDP datagram from `node:dgram`, loopback included, since nothing here sends one | Native modules; programs a test starts; code no test exercises |
 | A `connect-src` Content Security Policy | Any connection a browser page attempts, at real runtime | Only covers the browser; this repository ships no page, so setting it is the application's part (for example `connect-src 'self' http://127.0.0.1:*`) |
@@ -104,6 +104,53 @@ open a socket.
 
 `pnpm run verify:network` runs netcheck, depcruise and the guard's own tests in one go;
 run it whenever you touch anything network-related.
+
+### What netcheck reads
+
+netcheck works on the syntax of one file at a time and matches by name: it knows no types
+and follows no value from one place to another. Within that, it finds a network primitive
+in these forms:
+
+- **Globals** such as `fetch`, `WebSocket` and the browser's loaders (`Image`, `Worker`,
+  `importScripts`, …), by their name, as a property or literal key of the global object
+  (`globalThis`, `window`, `self`, `global`, their `top`, `parent`, `frames` and `opener`,
+  `document.defaultView`, a frame's `contentWindow`, or a variable declared with one of them),
+  destructured from it, nested or as a parameter's default, and through `Reflect.get` or a
+  property descriptor. `navigator.sendBeacon` likewise, `navigator` held in a variable
+  included.
+- **Modules** loaded by `import`, `import()`, `require`, `createRequire` under any local name,
+  `module.require`, `process.getBuiltinModule`, `import x = require()` or re-exported with
+  `export … from`, and a module loaded from an `http:` or `https:` URL. Of Node's builtins
+  only those on a list of network-free ones pass, so one a later Node adds is a finding until
+  someone reads it. A bare name that is neither declared in a package.json of the workspace
+  nor a builtin of the Node running the scan fails too: it may be a builtin of a later Node.
+
+**Unreadable, whatever the policy says,** because no reviewer can tell what they reach: a
+computed key on the global object or in a destructuring of it; a module specifier that is
+not a literal; `eval` and the `Function` constructor other than in `===`, `!==` or on the
+right of `instanceof`; `node:vm`; a `data:` or `blob:` module; `.constructor(…)` called or
+built with `new`, except `new this.constructor(…)` in a class's non-static code; a `Worker`
+with `eval`; `setTimeout` or `setInterval` with a string; `process.binding`,
+`process._linkedBinding`, `process.dlopen` and `Module._load`; and a loader (`require`,
+`createRequire`, `getBuiltinModule`) passed on, stored or assigned instead of called.
+
+**Unseen.** What only following a value would show:
+
+- the global object passed to a function or assigned after its declaration
+  (`f(window)`, `let g; g = globalThis`), and a key read from it inside that function;
+- a `Worker`'s options or a timer's argument held in a variable;
+- `.constructor` read without a call and called elsewhere;
+- a class's method that a caller runs on another `this` (`C.prototype.m.call(f)`), so that
+  its `new this.constructor(…)` builds from that `this`.
+
+These would need a type-aware or data-flow analysis, and a rule that refused every use of the
+global object as a value would also refuse the global-object checks bundled libraries make
+(`typeof globalThis < "u" ? globalThis : window`). Deliberate evasion of this kind is what the
+runtime guard, a page's `connect-src` and the `network-isolation` job are for.
+
+Matching by name has the opposite effect too: a local variable called `window` or `self` is
+taken for the global object, so `window[i]` on a local array is refused. Renaming it is the
+way out.
 
 ### These checks never skip
 

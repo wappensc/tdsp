@@ -116,9 +116,15 @@ const FORBIDDEN_PACKAGES = new Set([
   "nodemailer",
 ]);
 
-type ModuleClass = "allowed" | "network" | "unreadable";
+type ModuleClass = "allowed" | "network" | "unreadable" | "unknown";
 
-function classifyModule(specifier: string): ModuleClass {
+/** The npm package a bare specifier names: `ws` of `ws/lib/websocket`, `@a/b` of `@a/b/c`. */
+function packageName(specifier: string): string {
+  const parts = specifier.split("/");
+  return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? specifier);
+}
+
+function classifyModule(specifier: string, packages?: ReadonlySet<string>): ModuleClass {
   // A module whose source is the specifier itself: code no scan reads.
   if (/^(data|blob):/i.test(specifier)) {
     return "unreadable";
@@ -139,6 +145,16 @@ function classifyModule(specifier: string): ModuleClass {
     if (bare === name || bare.startsWith(`${name}/`)) {
       return "network";
     }
+  }
+  // A bare name that is no declared package may be a builtin of a later Node, which this
+  // Node's `builtinModules` does not list; it fails closed, as an unknown `node:` name does.
+  if (
+    packages !== undefined &&
+    !/^[./#]/.test(specifier) &&
+    !/^[a-z][a-z0-9+.-]*:/i.test(specifier) &&
+    !packages.has(packageName(specifier))
+  ) {
+    return "unknown";
   }
   return "allowed";
 }
@@ -171,6 +187,17 @@ const FORBIDDEN_GLOBALS = new Set([
  * whatever the policy says.
  */
 const CODE_GLOBALS = new Set(["eval", "Function"]);
+
+/**
+ * Properties of a window that are a window too: `window.top.fetch` is `fetch`.
+ */
+const WINDOW_PROPERTIES = new Set(["top", "parent", "frames", "opener"]);
+
+/** Node's functions that load native code or an internal binding below `net` and `dgram`. */
+const PROCESS_LOADERS = new Set(["binding", "_linkedBinding", "dlopen"]);
+
+/** Functions whose first argument a browser runs as code when it is a string. */
+const TIMERS = new Set(["setTimeout", "setInterval"]);
 
 /**
  * Names under which code reaches the global object. `globalThis.fetch` is the same
@@ -224,47 +251,36 @@ const ZERO_NETWORK_PREFIXES = [
 /** Everything under `packages/` is Zone A: it may never reach a real messenger. */
 const ZONE_A_PREFIX = "packages/";
 
+export interface ScanOptions {
+  /**
+   * The npm packages the scanned code may import: every name and dependency its
+   * package.json files declare. Given, a bare specifier that is neither one of them nor a
+   * builtin this Node knows is a finding. Left out, such a specifier passes.
+   */
+  readonly packages?: ReadonlySet<string>;
+}
+
 /** Finds every network primitive actually used as code in one source file. */
-export function scanSource(source: string, fileName = "input.ts"): NetworkFinding[] {
+export function scanSource(
+  source: string,
+  fileName = "input.ts",
+  options: ScanOptions = {},
+): NetworkFinding[] {
   const sourceFile = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true);
   const findings: NetworkFinding[] = [];
   const lineOf = (node: ts.Node): number =>
     sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
 
-  const aliases = globalObjectAliases(sourceFile);
-  // `globalThis`, `window.self`, `globalThis["window"]`, or a local alias of one of them.
-  // The match is by name: a file's own variable called `window` or `self` counts too, and
-  // renaming it is the way out, since honouring the shadowing would let a parameter
-  // named `self` anywhere in the file hide `self.fetch` everywhere else.
-  const isGlobalObject = (expression: ts.Expression): boolean => {
-    const node = skipParentheses(expression);
-    if (ts.isIdentifier(node)) {
-      return GLOBAL_OBJECTS.has(node.text) || aliases.has(node.text);
-    }
-    if (ts.isPropertyAccessExpression(node)) {
-      return GLOBAL_OBJECTS.has(node.name.text) && isGlobalObject(node.expression);
-    }
-    if (ts.isElementAccessExpression(node)) {
-      const key = literalText(node.argumentExpression);
-      return key !== undefined && GLOBAL_OBJECTS.has(key) && isGlobalObject(node.expression);
-    }
-    return false;
-  };
-  const isNavigator = (expression: ts.Expression): boolean => {
-    const node = skipParentheses(expression);
-    if (ts.isIdentifier(node)) {
-      return node.text === "navigator";
-    }
-    if (ts.isPropertyAccessExpression(node)) {
-      return node.name.text === "navigator" && isGlobalObject(node.expression);
-    }
-    if (ts.isElementAccessExpression(node)) {
-      return (
-        literalText(node.argumentExpression) === "navigator" && isGlobalObject(node.expression)
-      );
-    }
-    return false;
-  };
+  const { globals: aliases, navigators } = globalObjectAliases(sourceFile);
+  // `globalThis`, `window.self`, `window.top`, `globalThis["window"]`, `document.defaultView`,
+  // a frame's `contentWindow`, or a local alias of one of them. The match is by name: a
+  // file's own variable called `window` or `self` counts too, and renaming it is the way
+  // out, since honouring the shadowing would let a parameter named `self` anywhere in the
+  // file hide `self.fetch` everywhere else.
+  const isGlobalObject = (expression: ts.Expression): boolean =>
+    isGlobalObjectExpression(expression, aliases);
+  const isNavigator = (expression: ts.Expression): boolean =>
+    isNavigatorExpression(expression, aliases, navigators);
   const createRequireNames = createRequireBindings(sourceFile);
   // `createRequire`, `module.createRequire`, or a local name it was imported or
   // destructured as (`import { createRequire as cr } from "node:module"`).
@@ -306,9 +322,15 @@ export function scanSource(source: string, fileName = "input.ts"): NetworkFindin
       findings.push({ line: lineOf(node), api: api("<computed>"), unreadable: true });
       return;
     }
-    const kind = classifyModule(text);
+    const kind = classifyModule(text, options.packages);
     if (kind === "network") {
       findings.push({ line: lineOf(node), api: api(`"${text}"`) });
+    } else if (kind === "unknown") {
+      findings.push({
+        line: lineOf(node),
+        api: `${api(`"${text}"`)}, neither a declared package nor a builtin this Node knows`,
+        unreadable: true,
+      });
     } else if (kind === "unreadable") {
       const shown = text.length > 40 ? `${text.slice(0, 40)}…` : text;
       findings.push({ line: lineOf(node), api: api(`"${shown}"`), unreadable: true });
@@ -387,25 +409,98 @@ export function scanSource(source: string, fileName = "input.ts"): NetworkFindin
         globalFinding(node, key);
       }
     }
-    // `const { fetch } = globalThis`. The renaming form `{ fetch: f }` is already a
-    // reference to the name `fetch` below; a computed key cannot be read.
-    if (
-      ts.isBindingElement(node) &&
-      ts.isObjectBindingPattern(node.parent) &&
-      ts.isVariableDeclaration(node.parent.parent) &&
-      node.parent.parent.initializer !== undefined &&
-      isGlobalObject(node.parent.parent.initializer)
-    ) {
-      if (node.propertyName !== undefined && ts.isComputedPropertyName(node.propertyName)) {
-        const key = literalText(node.propertyName.expression);
+    // `const { fetch } = globalThis`, nested (`const { window: { fetch } } = globalThis`) or
+    // as a parameter (`function f({ fetch } = globalThis)`). The renaming form `{ fetch: f }`
+    // is already a reference to the name `fetch` below; a computed key cannot be read.
+    if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+      const source = patternSource(node.parent, aliases, navigators);
+      const key = bindingKey(node);
+      if (source !== undefined && key === undefined) {
+        findings.push({ line: lineOf(node), api: "destructured <computed>", unreadable: true });
+      } else if (source === "global" && key !== undefined) {
+        const renamed = node.propertyName !== undefined && ts.isIdentifier(node.propertyName);
+        if (!renamed) {
+          globalFinding(node, key);
+        }
+      } else if (source === "navigator" && key === "sendBeacon") {
+        findings.push({ line: lineOf(node), api: "navigator.sendBeacon" });
+      }
+    }
+    // `Reflect.get(globalThis, "fetch")` and the property descriptors: a key read through
+    // a function instead of an access.
+    if (ts.isCallExpression(node) && isPropertyReader(node.expression)) {
+      const [target, keyArgument] = node.arguments;
+      if (target !== undefined && (isGlobalObject(target) || isNavigator(target))) {
+        const key = keyArgument === undefined ? undefined : literalText(keyArgument);
         if (key === undefined) {
-          findings.push({ line: lineOf(node), api: "destructured <computed>", unreadable: true });
+          findings.push({
+            line: lineOf(node),
+            api: `${node.expression.getText(sourceFile)}(<global>, <computed>)`,
+            unreadable: true,
+          });
+        } else if (isNavigator(target)) {
+          if (key === "sendBeacon") {
+            findings.push({ line: lineOf(node), api: "navigator.sendBeacon" });
+          }
         } else {
           globalFinding(node, key);
         }
-      } else if (node.propertyName === undefined && ts.isIdentifier(node.name)) {
-        globalFinding(node, node.name.text);
       }
+    }
+    // `process.binding("tcp_wrap")`, `process.dlopen(…)`, `Module._load("net")`: they load
+    // code below `net` and `dgram`, past the runtime guard too. Nothing here needs them,
+    // so any use is refused.
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ((PROCESS_LOADERS.has(node.name.text) && isProcess(node.expression)) ||
+        node.name.text === "_load")
+    ) {
+      findings.push({
+        line: lineOf(node),
+        api: `${node.expression.getText(sourceFile)}.${node.name.text}`,
+        unreadable: true,
+      });
+    }
+    // A loader passed on instead of called (`const g = process.getBuiltinModule`): what it
+    // loads is decided where it is called, which the scan does not follow.
+    if (isLoaderValue(node, createRequireNames)) {
+      findings.push({
+        line: lineOf(node),
+        api: `${node.getText(sourceFile)} as a value`,
+        unreadable: true,
+      });
+    }
+    // `(function () {}).constructor("return fetch")()` reaches the Function constructor
+    // without its name. `new this.constructor(…)` in a class's own code builds another
+    // instance of the class; `this` elsewhere is whatever a caller binds.
+    if (
+      (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
+      isConstructorAccess(node.expression) &&
+      !(ts.isNewExpression(node) && isClassInstanceConstructor(node.expression))
+    ) {
+      findings.push({ line: lineOf(node), api: ".constructor(…)", unreadable: true });
+    }
+    // `new Worker(code, { eval: true })` runs a string as code.
+    if (
+      ts.isNewExpression(node) &&
+      isGlobalName(node.expression, "Worker", isGlobalObject) &&
+      node.arguments?.[1] !== undefined &&
+      evaluatesCode(node.arguments[1])
+    ) {
+      findings.push({ line: lineOf(node), api: "Worker with eval", unreadable: true });
+    }
+    // `setTimeout("fetch(u)")`: a browser runs a string argument as code.
+    if (
+      ts.isCallExpression(node) &&
+      [...TIMERS].some((name) => isGlobalName(node.expression, name, isGlobalObject)) &&
+      node.arguments[0] !== undefined &&
+      isStringLike(node.arguments[0])
+    ) {
+      findings.push({
+        line: lineOf(node),
+        api: `${node.expression.getText(sourceFile)}(<string>)`,
+        unreadable: true,
+      });
     }
     // A reference to an ambient global: `fetch(...)`, `new WebSocket(...)`,
     // and also the aliasing forms (`const f = fetch`) that a call-only
@@ -449,6 +544,54 @@ function isOnlyCompared(node: ts.Node): boolean {
     return true;
   }
   return operator === ts.SyntaxKind.InstanceOfKeyword && parent.right === current;
+}
+
+function isConstructorAccess(callee: ts.Expression): boolean {
+  const node = skipParentheses(callee);
+  return ts.isPropertyAccessExpression(node) && node.name.text === "constructor";
+}
+
+/**
+ * `this.constructor` where `this` is a class's instance: in a non-static method, accessor,
+ * field or the constructor of a class, with only arrow functions in between, which keep
+ * the class's `this`. In a static member or a static block, `this` is the class itself, a
+ * function, so `this.constructor` is `Function`. In a `function` or an object literal's
+ * method, `this` is whatever a caller binds with `.call`, a function among them.
+ */
+function isClassInstanceConstructor(callee: ts.Expression): boolean {
+  const node = skipParentheses(callee);
+  if (!ts.isPropertyAccessExpression(node) || node.expression.kind !== ts.SyntaxKind.ThisKeyword) {
+    return false;
+  }
+  let scope: ts.Node | undefined = node.parent;
+  while (scope !== undefined) {
+    if (ts.isArrowFunction(scope)) {
+      scope = scope.parent;
+      continue;
+    }
+    if (ts.isConstructorDeclaration(scope)) {
+      return ts.isClassLike(scope.parent);
+    }
+    if (
+      ts.isMethodDeclaration(scope) ||
+      ts.isGetAccessorDeclaration(scope) ||
+      ts.isSetAccessorDeclaration(scope) ||
+      ts.isPropertyDeclaration(scope)
+    ) {
+      const isStatic = (ts.getModifiers(scope) ?? []).some(
+        (modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword,
+      );
+      return ts.isClassLike(scope.parent) && !isStatic;
+    }
+    if (ts.isClassStaticBlockDeclaration(scope)) {
+      return false;
+    }
+    if (ts.isFunctionLike(scope) || ts.isSourceFile(scope)) {
+      return false;
+    }
+    scope = scope.parent;
+  }
+  return false;
 }
 
 function skipParentheses(node: ts.Expression): ts.Expression {
@@ -521,32 +664,284 @@ function createRequireResults(
   return names;
 }
 
-/** Variables that hold the global object, such as `const g = globalThis`. */
-function globalObjectAliases(sourceFile: ts.SourceFile): Set<string> {
-  const aliases = new Set<string>();
-  const isGlobalObjectExpression = (expression: ts.Expression): boolean => {
-    const node = skipParentheses(expression);
-    if (ts.isIdentifier(node)) {
-      return GLOBAL_OBJECTS.has(node.text) || aliases.has(node.text);
-    }
-    if (ts.isPropertyAccessExpression(node)) {
-      return GLOBAL_OBJECTS.has(node.name.text) && isGlobalObjectExpression(node.expression);
-    }
+/**
+ * True for an expression that is the global object: one of its names, a window property
+ * of it, `document.defaultView`, a frame's `contentWindow`, or an alias.
+ */
+function isGlobalObjectExpression(
+  expression: ts.Expression,
+  aliases: ReadonlySet<string>,
+): boolean {
+  const node = skipParentheses(expression);
+  if (ts.isIdentifier(node)) {
+    return GLOBAL_OBJECTS.has(node.text) || aliases.has(node.text);
+  }
+  let name: string | undefined;
+  let object: ts.Expression;
+  if (ts.isPropertyAccessExpression(node)) {
+    name = node.name.text;
+    object = node.expression;
+  } else if (ts.isElementAccessExpression(node)) {
+    name = literalText(node.argumentExpression);
+    object = node.expression;
+  } else {
     return false;
-  };
+  }
+  if (name === undefined) {
+    return false;
+  }
+  if (name === "contentWindow") {
+    return true;
+  }
+  if (name === "defaultView") {
+    const target = skipParentheses(object);
+    return (
+      (ts.isIdentifier(target) && target.text === "document") ||
+      (ts.isPropertyAccessExpression(target) &&
+        target.name.text === "document" &&
+        isGlobalObjectExpression(target.expression, aliases))
+    );
+  }
+  return (
+    (GLOBAL_OBJECTS.has(name) || WINDOW_PROPERTIES.has(name)) &&
+    isGlobalObjectExpression(object, aliases)
+  );
+}
+
+function isNavigatorExpression(
+  expression: ts.Expression,
+  aliases: ReadonlySet<string>,
+  navigators: ReadonlySet<string>,
+): boolean {
+  const node = skipParentheses(expression);
+  if (ts.isIdentifier(node)) {
+    return node.text === "navigator" || navigators.has(node.text);
+  }
+  if (ts.isPropertyAccessExpression(node)) {
+    return node.name.text === "navigator" && isGlobalObjectExpression(node.expression, aliases);
+  }
+  if (ts.isElementAccessExpression(node)) {
+    return (
+      literalText(node.argumentExpression) === "navigator" &&
+      isGlobalObjectExpression(node.expression, aliases)
+    );
+  }
+  return false;
+}
+
+/**
+ * Variables that hold the global object (`const g = globalThis`) or `navigator`
+ * (`const n = navigator`), in the order the file declares them.
+ */
+function globalObjectAliases(sourceFile: ts.SourceFile): {
+  globals: Set<string>;
+  navigators: Set<string>;
+} {
+  const globals = new Set<string>();
+  const navigators = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
-      node.initializer !== undefined &&
-      isGlobalObjectExpression(node.initializer)
+      node.initializer !== undefined
     ) {
-      aliases.add(node.name.text);
+      if (isGlobalObjectExpression(node.initializer, globals)) {
+        globals.add(node.name.text);
+      } else if (isNavigatorExpression(node.initializer, globals, navigators)) {
+        navigators.add(node.name.text);
+      }
     }
     ts.forEachChild(node, visit);
   };
   ts.forEachChild(sourceFile, visit);
-  return aliases;
+  return { globals, navigators };
+}
+
+/** The key a binding element reads: `fetch` in `{ fetch }`, `{ fetch: f }` or `{ ["fetch"]: f }`. */
+function bindingKey(element: ts.BindingElement): string | undefined {
+  const property = element.propertyName;
+  if (property === undefined) {
+    return ts.isIdentifier(element.name) ? element.name.text : undefined;
+  }
+  if (ts.isComputedPropertyName(property)) {
+    return literalText(property.expression);
+  }
+  return ts.isIdentifier(property) || ts.isStringLiteral(property) ? property.text : undefined;
+}
+
+/**
+ * What an object binding pattern destructures, when that is the global object or
+ * `navigator`: from a declaration's or a parameter's initializer, or nested in a pattern
+ * that does.
+ */
+function patternSource(
+  pattern: ts.ObjectBindingPattern,
+  globals: ReadonlySet<string>,
+  navigators: ReadonlySet<string>,
+): "global" | "navigator" | undefined {
+  const parent = pattern.parent;
+  if ((ts.isVariableDeclaration(parent) || ts.isParameter(parent)) && parent.initializer) {
+    if (isGlobalObjectExpression(parent.initializer, globals)) {
+      return "global";
+    }
+    if (isNavigatorExpression(parent.initializer, globals, navigators)) {
+      return "navigator";
+    }
+    return undefined;
+  }
+  if (ts.isBindingElement(parent) && ts.isObjectBindingPattern(parent.parent)) {
+    if (patternSource(parent.parent, globals, navigators) !== "global") {
+      return undefined;
+    }
+    const key = bindingKey(parent);
+    if (key === "navigator") {
+      return "navigator";
+    }
+    return key !== undefined && (GLOBAL_OBJECTS.has(key) || WINDOW_PROPERTIES.has(key))
+      ? "global"
+      : undefined;
+  }
+  return undefined;
+}
+
+/** `Reflect.get`, `Reflect.getOwnPropertyDescriptor`, `Object.getOwnPropertyDescriptor`. */
+function isPropertyReader(callee: ts.Expression): boolean {
+  const node = skipParentheses(callee);
+  if (!ts.isPropertyAccessExpression(node) || !ts.isIdentifier(node.expression)) {
+    return false;
+  }
+  const owner = node.expression.text;
+  const method = node.name.text;
+  return (
+    (owner === "Reflect" && (method === "get" || method === "getOwnPropertyDescriptor")) ||
+    (owner === "Object" && method === "getOwnPropertyDescriptor")
+  );
+}
+
+/** `process`, or `process` reached through the global object. */
+function isProcess(expression: ts.Expression): boolean {
+  const node = skipParentheses(expression);
+  if (ts.isIdentifier(node)) {
+    return node.text === "process";
+  }
+  return (
+    ts.isPropertyAccessExpression(node) &&
+    node.name.text === "process" &&
+    isGlobalObjectExpression(node.expression, new Set())
+  );
+}
+
+/** `Worker`, `window.Worker`: a global reached by its name. */
+function isGlobalName(
+  expression: ts.Expression,
+  name: string,
+  isGlobalObject: (expression: ts.Expression) => boolean,
+): boolean {
+  const node = skipParentheses(expression);
+  if (ts.isIdentifier(node)) {
+    return node.text === name;
+  }
+  return (
+    ts.isPropertyAccessExpression(node) &&
+    node.name.text === name &&
+    isGlobalObject(node.expression)
+  );
+}
+
+/** An options literal with `eval` set to anything but `false`. */
+function evaluatesCode(options: ts.Expression): boolean {
+  const node = skipParentheses(options);
+  if (!ts.isObjectLiteralExpression(node)) {
+    return false;
+  }
+  return node.properties.some((property) => {
+    if (ts.isShorthandPropertyAssignment(property)) {
+      return property.name.text === "eval";
+    }
+    if (!ts.isPropertyAssignment(property)) {
+      return false;
+    }
+    const key =
+      ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)
+        ? property.name.text
+        : undefined;
+    return key === "eval" && property.initializer.kind !== ts.SyntaxKind.FalseKeyword;
+  });
+}
+
+/** A string literal, a template, or a concatenation with one. */
+function isStringLike(expression: ts.Expression): boolean {
+  const node = skipParentheses(expression);
+  if (
+    ts.isStringLiteral(node) ||
+    ts.isNoSubstitutionTemplateLiteral(node) ||
+    ts.isTemplateExpression(node)
+  ) {
+    return true;
+  }
+  return (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+    (isStringLike(node.left) || isStringLike(node.right))
+  );
+}
+
+/**
+ * A loader used other than by a call: `require`, `createRequire` (or a local name of it)
+ * or `getBuiltinModule` passed on, assigned or stored. `typeof require` asks only whether
+ * it exists; `require.resolve` and `require.main` load nothing.
+ */
+function isLoaderValue(node: ts.Node, createRequireNames: ReadonlySet<string>): boolean {
+  const parent = node.parent;
+  if (parent === undefined) {
+    return false;
+  }
+  if (ts.isIdentifier(node)) {
+    const loader =
+      node.text === "require" ||
+      node.text === "createRequire" ||
+      node.text === "getBuiltinModule" ||
+      createRequireNames.has(node.text);
+    if (!loader) {
+      return false;
+    }
+    const named =
+      (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+      ((ts.isVariableDeclaration(parent) ||
+        ts.isParameter(parent) ||
+        ts.isFunctionDeclaration(parent) ||
+        ts.isBindingElement(parent) ||
+        ts.isImportSpecifier(parent) ||
+        ts.isImportClause(parent) ||
+        ts.isExportSpecifier(parent) ||
+        ts.isPropertyAssignment(parent) ||
+        ts.isPropertySignature(parent) ||
+        ts.isPropertyDeclaration(parent) ||
+        ts.isMethodDeclaration(parent) ||
+        ts.isMethodSignature(parent)) &&
+        (parent as { name?: ts.Node }).name === node) ||
+      (ts.isImportSpecifier(parent) && parent.propertyName === node) ||
+      (ts.isBindingElement(parent) && parent.propertyName === node) ||
+      ts.isTypeReferenceNode(parent) ||
+      ts.isTypeQueryNode(parent) ||
+      ts.isQualifiedName(parent);
+    if (named) {
+      return false;
+    }
+    if (ts.isPropertyAccessExpression(parent) && parent.expression === node) {
+      return node.text !== "require" || !["resolve", "main"].includes(parent.name.text);
+    }
+  } else if (ts.isPropertyAccessExpression(node)) {
+    if (node.name.text !== "getBuiltinModule" && node.name.text !== "createRequire") {
+      return false;
+    }
+  } else {
+    return false;
+  }
+  if ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node) {
+    return false;
+  }
+  return !ts.isTypeOfExpression(parent);
 }
 
 function isTypeOnlyExport(node: ts.ExportDeclaration): boolean {
@@ -629,6 +1024,8 @@ export interface CheckInput {
   /** Repo-relative path → file contents, for every non-test source file. */
   readonly files: ReadonlyMap<string, string>;
   readonly policy: NetworkPolicy;
+  /** The npm packages the code may import (`collectPackages`); see `ScanOptions`. */
+  readonly packages?: ReadonlySet<string>;
 }
 
 /**
@@ -636,7 +1033,7 @@ export interface CheckInput {
  * double opt-out can fail to line up. An empty array means the promise
  * holds as far as static analysis can tell.
  */
-export function checkPolicy({ files, policy }: CheckInput): string[] {
+export function checkPolicy({ files, policy, packages }: CheckInput): string[] {
   const violations: string[] = [];
   const grantsByFile = new Map<string, PolicyGrant>();
 
@@ -679,7 +1076,7 @@ export function checkPolicy({ files, policy }: CheckInput): string[] {
   }
 
   for (const [file, source] of files) {
-    const scanned = scanSource(source, file);
+    const scanned = scanSource(source, file, { packages });
     for (const finding of scanned.filter((f) => f.unreadable)) {
       violations.push(
         `${file}: line ${finding.line} uses ${finding.api}, which no scan or reviewer can read — name the global or the module literally`,
@@ -749,12 +1146,45 @@ export function collectSourceFiles(repoRoot: string): Map<string, string> {
   return files;
 }
 
+/** The package.json files of the workspace: the root's, every package's and every bridge's. */
+export const PACKAGE_GLOBS = ["package.json", "packages/*/package.json", "bridges/*/package.json"];
+
+/** Every package name and dependency the workspace's package.json files declare. */
+export function collectPackages(repoRoot: string): Set<string> {
+  const packages = new Set<string>();
+  for (const glob of PACKAGE_GLOBS) {
+    for (const relative of globSync(glob, { cwd: repoRoot })) {
+      const manifest = JSON.parse(readFileSync(`${repoRoot}/${relative}`, "utf8")) as Record<
+        string,
+        unknown
+      >;
+      if (typeof manifest.name === "string") {
+        packages.add(manifest.name);
+      }
+      for (const field of [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+      ]) {
+        const declared = manifest[field];
+        if (declared !== null && typeof declared === "object") {
+          for (const name of Object.keys(declared)) {
+            packages.add(name);
+          }
+        }
+      }
+    }
+  }
+  return packages;
+}
+
 export function main(repoRoot: string): number {
   const policy = JSON.parse(
     readFileSync(`${repoRoot}/network-policy.json`, "utf8"),
   ) as NetworkPolicy;
   const files = collectSourceFiles(repoRoot);
-  const violations = checkPolicy({ files, policy });
+  const violations = checkPolicy({ files, policy, packages: collectPackages(repoRoot) });
 
   if (violations.length > 0) {
     console.error(`netcheck: ${violations.length} network-egress policy violation(s):\n`);
