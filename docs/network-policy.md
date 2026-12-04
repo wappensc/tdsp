@@ -3,8 +3,8 @@ title: "Network-egress policy"
 summary: "Which network connections the reference implementation may open — loopback only for packages, tools and test infrastructure, one configured messenger endpoint for a bridge — the double opt-out that allows one, the list of npm packages the code may import, and the checks that enforce it."
 read_when:
   - "Adding or changing code that opens a network connection"
-  - "netcheck, the Vitest network guard or the network-isolation job fails"
-  - "Changing network-policy.json"
+  - "netcheck, depcruise, the Vitest network guard or the network-isolation job fails"
+  - "Changing network-policy.json or tools/network-modules.json"
   - "Adding an npm package that a package, bridge, tool or test infrastructure file imports"
 ---
 
@@ -92,7 +92,9 @@ can map to anything. Not listed are paths, Node's builtins (netcheck's own list 
 those) and the workspace's own packages, whose source the scan reads itself;
 `*.test.ts` files are not scanned, so a package only tests import needs no entry. An entry
 no scanned file imports fails as stale. The packages netcheck itself knows to reach the
-network (`ws`, `undici`, `nodemailer`, …) stay a finding whatever an entry says.
+network (`ws`, `undici`, `nodemailer`, …, listed in
+[`tools/network-modules.json`](../tools/network-modules.json)) stay a finding whatever an
+entry says.
 
 A workspace package is first-party only when its name is in the `@tdsp/` scope and every
 package.json that depends on it, the root's included, does so with `workspace:`. pnpm links a
@@ -117,7 +119,7 @@ No single check is enough; each covers what the others cannot see (SPECIFICATION
 | Layer | Catches | Blind to |
 | --- | --- | --- |
 | `pnpm run netcheck` ([tools/netcheck.ts](../tools/netcheck.ts)) — a static scanner | Network primitives in first-party source, including ambient globals such as `fetch` and `WebSocket` that no import reveals, in the forms listed under [What netcheck reads](#what-netcheck-reads); what no one can read fails whatever the policy says; an npm package the policy does not list | Third-party code beyond what its entry in `packages` records; programs a file starts (below); the forms listed there as unseen; anything else computed at runtime |
-| `pnpm run depcruise` ([.dependency-cruiser.cjs](../.dependency-cruiser.cjs)) | The engine, the profile or the port interface depending on a concrete adapter; any package importing a transport module (`net`, `http`, `tls`, `ws`, `y-websocket`, …) | Ambient globals; third-party internals |
+| `pnpm run depcruise` ([.dependency-cruiser.cjs](../.dependency-cruiser.cjs)) | The engine, the profile or the port interface depending on a concrete adapter; any package importing one of Node's builtins that is not on netcheck's network-free list, or an npm package netcheck knows to reach the network or `packages` marks `network` (both lists from [`tools/network-modules.json`](../tools/network-modules.json) and `network-policy.json`, which netcheck reads too) | Ambient globals; third-party internals; `bridges/`, `tools/` and `infra/`, which may import network modules under a grant |
 | The Vitest runtime guard ([tools/network-guard.ts](../tools/network-guard.ts)) | Any JavaScript connection attempt during a test, **third-party libraries included**: it patches `net.Socket.prototype.connect`, which a global `fetch()` passes through too, and refuses any non-loopback TCP destination. It also refuses a DNS query for a name that is not loopback, through `node:dns` or `node:dns/promises`, and any UDP datagram from `node:dgram`, loopback included, since nothing here sends one | Native modules; programs a test starts; code no test exercises |
 | A `connect-src` Content Security Policy | Any connection a browser page attempts, at real runtime | Only covers the browser; this repository ships no page, so setting it is the application's part (for example `connect-src 'self' http://127.0.0.1:*`) |
 | The CI job `network-isolation` | **Everything, native modules included**: the whole test suite runs as a user whose non-loopback egress the kernel refuses (`iptables -m owner`), after a canary proves the block is in effect | Only what the suite exercises, and only in CI |
@@ -158,7 +160,8 @@ in these forms:
 - **Modules** loaded by `import`, `import()`, `require`, `createRequire` under any local name,
   `module.require`, `process.getBuiltinModule`, `import x = require()` or re-exported with
   `export … from`, and a module loaded from an `http:` or `https:` URL. Of Node's builtins
-  only those on a list of network-free ones pass, so one a later Node adds is a finding until
+  only those on a list of network-free ones
+  ([`tools/network-modules.json`](../tools/network-modules.json)) pass, so one a later Node adds is a finding until
   someone reads it. A module from npm is a finding when `packages` marks it `network`, and
   fails when `packages` does not list it ([above](#the-npm-packages-the-code-imports)); a
   bare name that a later Node knows as a builtin and this one does not fails that way too.

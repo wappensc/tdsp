@@ -1,3 +1,28 @@
+const modules = require("./tools/network-modules.json");
+const policy = require("./network-policy.json");
+
+/** Escapes a module name for a regular expression. */
+const escapeRegExp = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Node's builtins that reach no network, as depcruise names a core module: without the `node:`
+ * prefix, except for a builtin that exists only with it (`node:sqlite`).
+ */
+const networkFreeBuiltins = `^(node:)?(${modules.builtins.networkFree.map(escapeRegExp).join("|")})$`;
+
+/**
+ * The npm packages that reach the network: those netcheck knows (tools/network-modules.json)
+ * and those network-policy.json's `packages` marks `network`. depcruise matches the RESOLVED
+ * path, `node_modules/.pnpm/ws@x/node_modules/ws/...`, a subpath included; a package the
+ * importing package does not declare, which pnpm does not resolve, keeps its name as written.
+ */
+const networkPackages = [
+  ...modules.packages.network.map((entry) => entry.name),
+  ...(policy.packages ?? []).filter((entry) => entry.kind === "network").map((entry) => entry.name),
+];
+const networkPackageNames = [...new Set(networkPackages)].map(escapeRegExp).join("|");
+const networkPackagePaths = `^(${networkPackageNames})(/|$)|/node_modules/(${networkPackageNames})(/|$)`;
+
 /**
  * The transport-exclusivity rule: all document data between participants crosses one
  * MessengerPort. The engine (document-protocol), the document profile (reconciliation) and the
@@ -23,16 +48,30 @@ module.exports = {
       },
     },
     {
-      name: "no-transport-imports-in-core",
+      name: "no-network-builtins-in-packages",
       comment:
-        "No package under packages/ may import a transport module: everything there runs in a browser and may reach nothing but a loopback bridge, and all data between participants must cross the MessengerPort. This rule and tools/netcheck.ts overlap on purpose: an import graph sees module specifiers a source scan could misread, and the scanner sees ambient globals (fetch, WebSocket, ...) an import graph cannot. Note that `to.path` matches the RESOLVED path, not the specifier as written: dependency-cruiser strips the `node:` prefix, so a core builtin resolves to bare `tls`, and an npm package to `node_modules/.pnpm/ws@x/node_modules/ws/...` — hence both alternatives below.",
+        "No package under packages/ may import one of Node's builtins that can reach the network: everything there runs in a browser and may reach nothing but a loopback bridge, and all data between participants must cross the MessengerPort. Which builtins are network-free is tools/network-modules.json, the list netcheck reads too; every other builtin, one a later Node adds included, is refused. This rule and tools/netcheck.ts overlap on purpose: an import graph sees module specifiers a source scan could misread, and the scanner sees ambient globals (fetch, WebSocket, ...) an import graph cannot.",
       severity: "error",
       from: {
         path: "^packages/",
         pathNot: "\\.(test|bench)\\.ts$",
       },
       to: {
-        path: "^(node:)?(http|https|net|dgram|tls|http2)$|/node_modules/(ws|socket\\.io|socket\\.io-client|simple-peer|y-webrtc|y-websocket)/",
+        dependencyTypes: ["core"],
+        pathNot: networkFreeBuiltins,
+      },
+    },
+    {
+      name: "no-network-packages-in-packages",
+      comment:
+        "No package under packages/ may import an npm package that can reach the network: those tools/network-modules.json names and those network-policy.json's packages marks network, the lists netcheck reads too.",
+      severity: "error",
+      from: {
+        path: "^packages/",
+        pathNot: "\\.(test|bench)\\.ts$",
+      },
+      to: {
+        path: networkPackagePaths,
       },
     },
     {
