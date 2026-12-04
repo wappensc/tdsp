@@ -1,5 +1,6 @@
-import { globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
+import { posix } from "node:path";
 import ts from "typescript";
 
 /**
@@ -1015,6 +1016,33 @@ export interface Workspace {
   readonly packages: ReadonlyMap<string, string>;
   /** Every dependency a package.json of the workspace declares, the root's included. */
   readonly dependencies: readonly WorkspaceDependency[];
+  /** What pnpm-lock.yaml says each dependency resolved to (`readLockfile`). Left out, unchecked. */
+  readonly lock?: Lockfile;
+  /** The settings by which pnpm can resolve a dependency to something other than its spec. */
+  readonly resolutionSettings?: readonly ResolutionSetting[];
+}
+
+/** The `importers` section of pnpm-lock.yaml, or why it could not be read. */
+export interface Lockfile {
+  readonly dependencies: readonly LockedDependency[];
+  /** Set when the file is missing or not in the one format netcheck reads. */
+  readonly problem?: string;
+}
+
+export interface LockedDependency {
+  /** The workspace directory that depends on it: `.` for the root, `bridges/email-bridge`, … */
+  readonly importer: string;
+  readonly name: string;
+  /** What it resolved to: `link:../../packages/loopback`, `1.2.3`, `file:../x`, … */
+  readonly version: string;
+}
+
+/** A setting that can redirect a dependency, with the text netcheck looks for names in. */
+export interface ResolutionSetting {
+  readonly file: string;
+  /** What the text is, for the message: `its overrides`, `a readPackage hook file`. */
+  readonly what: string;
+  readonly text: string;
 }
 
 export interface WorkspaceDependency {
@@ -1046,9 +1074,11 @@ const FIRST_PARTY_SCOPE = "@tdsp/";
  */
 function firstPartyPackages(workspace: Workspace, violations: string[]): Set<string> {
   const names = new Set<string>();
+  const directories = new Map<string, string>();
   for (const [file, name] of workspace.packages) {
     if (name.startsWith(FIRST_PARTY_SCOPE)) {
       names.add(name);
+      directories.set(name, posix.dirname(file));
     } else {
       violations.push(
         `${file}: names its package "${name}", outside the ${FIRST_PARTY_SCOPE} scope, so netcheck does not take it for first-party`,
@@ -1064,7 +1094,77 @@ function firstPartyPackages(workspace: Workspace, violations: string[]): Set<str
       refused.add(name);
     }
   }
+  for (const name of linkedInLock(workspace, names, directories, violations)) {
+    refused.add(name);
+  }
+  for (const { file, what, text } of workspace.resolutionSettings ?? []) {
+    for (const name of names) {
+      if (mentions(text, name)) {
+        violations.push(
+          `${file}: names "${name}" in ${what}, by which pnpm can resolve it to something other than the workspace package — netcheck does not take it for first-party then`,
+        );
+        refused.add(name);
+      }
+    }
+  }
   return new Set([...names].filter((name) => !refused.has(name)));
+}
+
+/** Whether `text` names the package `name`, and not only one whose name begins with it. */
+function mentions(text: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${escaped}(?![A-Za-z0-9._-])`).test(text);
+}
+
+/**
+ * The first-party names that pnpm-lock.yaml does not resolve to a link into their own
+ * workspace directory, each with a violation. A package.json can say `workspace:` while an
+ * override or a hook makes pnpm install another package; the lock records what was resolved,
+ * and CI installs from it with `--frozen-lockfile`, which refuses a lock that does not match
+ * the overrides or hooks in effect. So the lock is what CI runs, whatever caused it.
+ */
+function linkedInLock(
+  workspace: Workspace,
+  names: ReadonlySet<string>,
+  directories: ReadonlyMap<string, string>,
+  violations: string[],
+): Set<string> {
+  const refused = new Set<string>();
+  const { lock } = workspace;
+  if (lock === undefined) {
+    return refused;
+  }
+  if (lock.problem !== undefined) {
+    violations.push(
+      `pnpm-lock.yaml: ${lock.problem}, so netcheck cannot tell whether the workspace's own packages are linked — none of them is taken for first-party`,
+    );
+    return new Set(names);
+  }
+  const locked = new Set<string>();
+  for (const { importer, name, version } of lock.dependencies) {
+    if (!names.has(name)) {
+      continue;
+    }
+    locked.add(`${importer}\u0000${name}`);
+    const target = /^link:(.+)$/.exec(version)?.[1];
+    const directory = directories.get(name);
+    if (target === undefined || posix.normalize(posix.join(importer, target)) !== directory) {
+      violations.push(
+        `pnpm-lock.yaml: ${importer} resolves "${name}" to "${version}", not to a link to ${directory} — netcheck takes it for first-party only when every importer links the workspace package`,
+      );
+      refused.add(name);
+    }
+  }
+  for (const { file, name } of workspace.dependencies) {
+    const importer = posix.dirname(file);
+    if (names.has(name) && !locked.has(`${importer}\u0000${name}`)) {
+      violations.push(
+        `pnpm-lock.yaml: records no resolution of "${name}" for ${importer}, which ${file} depends on — run pnpm install and commit the lock`,
+      );
+      refused.add(name);
+    }
+  }
+  return refused;
 }
 
 /**
@@ -1291,7 +1391,117 @@ export function collectWorkspace(repoRoot: string): Workspace {
       }
     }
   }
-  return { packages, dependencies };
+  return {
+    packages,
+    dependencies,
+    lock: readLockfile(repoRoot),
+    resolutionSettings: collectResolutionSettings(repoRoot),
+  };
+}
+
+/** The lock file format `readLockfile` reads. Another one fails closed. */
+const LOCKFILE_VERSION = "9.0";
+
+/** Fields of an importer in pnpm-lock.yaml whose entries are resolved dependencies. */
+const LOCKED_FIELDS = new Set<string>(DEPENDENCY_FIELDS);
+
+/** Reads the `importers` section of `repoRoot`'s pnpm-lock.yaml. */
+export function readLockfile(repoRoot: string): Lockfile {
+  const path = `${repoRoot}/pnpm-lock.yaml`;
+  if (!existsSync(path)) {
+    return { dependencies: [], problem: "is missing" };
+  }
+  return parseLockfile(readFileSync(path, "utf8"));
+}
+
+/**
+ * Reads what each importer's dependencies resolved to, line by line rather than with a YAML
+ * library, which would be a dependency of its own to list and review. It reads only the layout
+ * pnpm writes for lockfileVersion 9.0 and reports anything else as a problem instead of
+ * guessing.
+ */
+export function parseLockfile(text: string): Lockfile {
+  const lines = text.split(/\r?\n/);
+  const version = /^lockfileVersion: ['"]?([^'"]+)['"]?$/.exec(lines[0] ?? "")?.[1];
+  if (version !== LOCKFILE_VERSION) {
+    return {
+      dependencies: [],
+      problem: `has lockfileVersion "${version ?? "(none)"}", and netcheck reads only "${LOCKFILE_VERSION}"`,
+    };
+  }
+  const start = lines.indexOf("importers:");
+  if (start === -1) {
+    return { dependencies: [], problem: "has no importers section" };
+  }
+  const unquote = (value: string) => value.replace(/^(['"])(.*)\1$/, "$2");
+  const dependencies: LockedDependency[] = [];
+  let importer: string | undefined;
+  let field: string | undefined;
+  let name: string | undefined;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    if (line.trim() === "") {
+      continue;
+    }
+    if (/^\S/.test(line)) {
+      break;
+    }
+    const importerLine = /^ {2}(\S.*?):(?: \{\})?$/.exec(line);
+    const fieldLine = /^ {4}(\S+):$/.exec(line);
+    const nameLine = /^ {6}(\S.*):$/.exec(line);
+    const valueLine = /^ {8}(specifier|version): (.+)$/.exec(line);
+    if (importerLine) {
+      importer = unquote(importerLine[1] ?? "");
+      field = undefined;
+    } else if (fieldLine && importer !== undefined) {
+      field = fieldLine[1];
+      name = undefined;
+    } else if (field !== undefined && !LOCKED_FIELDS.has(field)) {
+      // dependenciesMeta and the like: no resolution of their own.
+    } else if (nameLine && field !== undefined) {
+      name = unquote(nameLine[1] ?? "");
+    } else if (valueLine && name !== undefined && importer !== undefined) {
+      if (valueLine[1] === "version") {
+        dependencies.push({ importer, name, version: unquote(valueLine[2] ?? "") });
+      }
+    } else {
+      return { dependencies: [], problem: `has a line netcheck cannot read (line ${index + 1})` };
+    }
+  }
+  return { dependencies };
+}
+
+/**
+ * The settings by which pnpm 11 resolves a dependency to something other than its spec: the
+ * `overrides` of pnpm-workspace.yaml and a `readPackage` hook file. The root package.json's
+ * `pnpm.overrides` and `resolutions` are not among them: pnpm 11 ignores both. The lock check
+ * catches any of them; naming a first-party package here gives the earlier, clearer message.
+ */
+export function collectResolutionSettings(repoRoot: string): ResolutionSetting[] {
+  const settings: ResolutionSetting[] = [];
+  const workspaceFile = `${repoRoot}/pnpm-workspace.yaml`;
+  if (existsSync(workspaceFile)) {
+    const lines = readFileSync(workspaceFile, "utf8").split(/\r?\n/);
+    const start = lines.findIndex((line) => /^overrides:/.test(line));
+    if (start !== -1) {
+      const end = lines.findIndex((line, index) => index > start && /^\S/.test(line));
+      settings.push({
+        file: "pnpm-workspace.yaml",
+        what: "its overrides",
+        text: lines.slice(start, end === -1 ? undefined : end).join("\n"),
+      });
+    }
+  }
+  for (const file of [".pnpmfile.cjs", ".pnpmfile.mjs"]) {
+    if (existsSync(`${repoRoot}/${file}`)) {
+      settings.push({
+        file,
+        what: "a pnpm hook file",
+        text: readFileSync(`${repoRoot}/${file}`, "utf8"),
+      });
+    }
+  }
+  return settings;
 }
 
 export function main(repoRoot: string): number {

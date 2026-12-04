@@ -103,6 +103,19 @@ that name from npm instead, and package.json files are not the CI role's. A work
 outside the scope, or a dependency on one of its own with any other version spec, fails, and
 an import of that name then needs an entry like any other package.
 
+A package.json that says `workspace:` is not enough on its own: an `overrides` entry in
+`pnpm-workspace.yaml` or a `readPackage` hook in `.pnpmfile.cjs` can make pnpm install another
+package under that name all the same (#149). So netcheck also reads `pnpm-lock.yaml`, which
+records what each dependency resolved to, and which CI installs from with
+`--frozen-lockfile`: pnpm refuses that install when the lock does not match the overrides and
+hooks in effect. Every importer must resolve a first-party package to a `link:` into that
+package's own directory, and every dependency on one must be in the lock. A lock netcheck
+cannot read (another `lockfileVersion` than 9.0, or a layout it does not know) leaves no
+package first-party. Naming a first-party package in the `overrides` of
+`pnpm-workspace.yaml` or in `.pnpmfile.cjs` fails too, as an earlier and clearer message than
+the lock's. The root package.json's `pnpm.overrides` and `resolutions` are not read: pnpm 11
+ignores both.
+
 The file is the CI role's, so a new dependency of first-party code needs the CI role once.
 An entry names a package, not a version: an update of a `network-free` package does not reach
 the CI role, and a new version that starts using the network is seen only by the runtime guard
