@@ -401,6 +401,10 @@ describe("scanSource — the global object and loaders, further forms", () => {
       ".constructor(…)",
     ],
     ['class D { static get g() { return new this.constructor("x"); } }', ".constructor(…)"],
+    ["class E { [new this.constructor(\"return 'k'\")()] = 1; }", ".constructor(…)"],
+    ["class F { [new this.constructor(\"return 'm'\")()]() {} }", ".constructor(…)"],
+    ['class G { @log(new this.constructor("x")) m() {} }', ".constructor(…)"],
+    ['class H { [(() => new this.constructor("x"))()] = 1; }', ".constructor(…)"],
     [
       'class C { m() { return function () { return new this.constructor("x"); }; } }',
       ".constructor(…)",
