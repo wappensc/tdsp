@@ -1,4 +1,5 @@
 import { globSync, readFileSync } from "node:fs";
+import { builtinModules } from "node:module";
 import ts from "typescript";
 
 /**
@@ -26,20 +27,78 @@ import ts from "typescript";
  * files also never ship.
  */
 
-/** Modules that cannot be imported without the ability to talk to a network. */
-const FORBIDDEN_MODULES = new Set([
-  "node:http",
-  "node:https",
-  "node:net",
-  "node:dgram",
-  "node:tls",
-  "node:http2",
-  "http",
-  "https",
-  "net",
-  "dgram",
-  "tls",
-  "http2",
+/**
+ * Node's own modules that reach no network. Every other builtin is a finding: one that is
+ * not listed here, or that a later Node adds, counts as able to reach the network until
+ * someone reads it and lists it. `_http_client`, `_tls_wrap` and `inspector`
+ * (`inspector.open()` listens on a port) are left off for that reason.
+ *
+ * `child_process`, `worker_threads` and `cluster` are listed though a program a file
+ * starts can reach anything: none of the three destination classes says what `gpg` or
+ * `docker` reaches, so a grant would misstate it; docs/network-policy.md names process
+ * start as a blind spot of this scan instead.
+ */
+const NETWORK_FREE_BUILTINS = new Set([
+  "assert",
+  "assert/strict",
+  "async_hooks",
+  "buffer",
+  "child_process",
+  "cluster",
+  "console",
+  "constants",
+  "crypto",
+  "diagnostics_channel",
+  "domain",
+  "events",
+  "fs",
+  "fs/promises",
+  "module",
+  "os",
+  "path",
+  "path/posix",
+  "path/win32",
+  "perf_hooks",
+  "process",
+  "punycode",
+  "querystring",
+  "readline",
+  "readline/promises",
+  "sqlite",
+  "stream",
+  "stream/consumers",
+  "stream/promises",
+  "stream/web",
+  "string_decoder",
+  "sys",
+  "test",
+  "test/reporters",
+  "timers",
+  "timers/promises",
+  "trace_events",
+  "tty",
+  "url",
+  "util",
+  "util/types",
+  "v8",
+  "wasi",
+  "worker_threads",
+  "zlib",
+]);
+
+/** Node's builtins whose job is to run code from a string, which no scan can read. */
+const CODE_RUNNING_BUILTINS = new Set(["vm"]);
+
+/** Every builtin this Node knows, without the `node:` prefix. */
+const BUILTINS = new Set(builtinModules.map((name) => name.replace(/^node:/, "")));
+
+/**
+ * Packages from npm that cannot be imported without the ability to talk to a network.
+ * A subpath matches too (`ws/lib/websocket`): it reaches the same sockets.
+ */
+const FORBIDDEN_PACKAGES = new Set([
+  // The HTTP client behind Node's own `fetch`, importable on its own.
+  "undici",
   "ws",
   "socket.io",
   "socket.io-client",
@@ -57,7 +116,39 @@ const FORBIDDEN_MODULES = new Set([
   "nodemailer",
 ]);
 
-/** Ambient globals that open a connection with no import statement at all. */
+type ModuleClass = "allowed" | "network" | "unreadable";
+
+function classifyModule(specifier: string): ModuleClass {
+  // A module whose source is the specifier itself: code no scan reads.
+  if (/^(data|blob):/i.test(specifier)) {
+    return "unreadable";
+  }
+  // A module loaded from a server is a request to that server.
+  if (/^https?:/i.test(specifier)) {
+    return "network";
+  }
+  const prefixed = specifier.startsWith("node:");
+  const bare = prefixed ? specifier.slice("node:".length) : specifier;
+  if (prefixed || BUILTINS.has(bare)) {
+    if (CODE_RUNNING_BUILTINS.has(bare)) {
+      return "unreadable";
+    }
+    return NETWORK_FREE_BUILTINS.has(bare) ? "allowed" : "network";
+  }
+  for (const name of FORBIDDEN_PACKAGES) {
+    if (bare === name || bare.startsWith(`${name}/`)) {
+      return "network";
+    }
+  }
+  return "allowed";
+}
+
+/**
+ * Ambient globals that open a connection with no import statement at all. The browser
+ * loaders among them (`Image`, `Audio`, `Worker`, `SharedWorker`, `FontFace`,
+ * `importScripts`) fetch the URL they are given. The match is by name, so Node's
+ * `Worker` from `worker_threads` counts as well.
+ */
 const FORBIDDEN_GLOBALS = new Set([
   "fetch",
   "XMLHttpRequest",
@@ -65,7 +156,27 @@ const FORBIDDEN_GLOBALS = new Set([
   "EventSource",
   "RTCPeerConnection",
   "RTCDataChannel",
+  "webkitRTCPeerConnection",
+  "WebTransport",
+  "Image",
+  "Audio",
+  "Worker",
+  "SharedWorker",
+  "FontFace",
+  "importScripts",
 ]);
+
+/**
+ * Globals that run code from a string: no scan reads that code, so a use is unreadable
+ * whatever the policy says.
+ */
+const CODE_GLOBALS = new Set(["eval", "Function"]);
+
+/**
+ * Names under which code reaches the global object. `globalThis.fetch` is the same
+ * function as `fetch`, so a global is a primitive as a property of one of these too.
+ */
+const GLOBAL_OBJECTS = new Set(["globalThis", "window", "self", "global"]);
 
 export type DestinationClass = "loopback" | "loopback-listener" | "configured-messenger-endpoint";
 
@@ -78,6 +189,12 @@ const DESTINATION_CLASSES: readonly DestinationClass[] = [
 export interface NetworkFinding {
   readonly line: number;
   readonly api: string;
+  /**
+   * The scan cannot tell what this reaches: a computed key on the global object, or a
+   * module specifier that is not a literal. No grant makes it acceptable, because a
+   * reviewer cannot read what the grant would cover either.
+   */
+  readonly unreadable?: true;
 }
 
 export interface PolicyGrant {
@@ -114,47 +231,305 @@ export function scanSource(source: string, fileName = "input.ts"): NetworkFindin
   const lineOf = (node: ts.Node): number =>
     sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
 
+  const aliases = globalObjectAliases(sourceFile);
+  // `globalThis`, `window.self`, `globalThis["window"]`, or a local alias of one of them.
+  // The match is by name: a file's own variable called `window` or `self` counts too, and
+  // renaming it is the way out, since honouring the shadowing would let a parameter
+  // named `self` anywhere in the file hide `self.fetch` everywhere else.
+  const isGlobalObject = (expression: ts.Expression): boolean => {
+    const node = skipParentheses(expression);
+    if (ts.isIdentifier(node)) {
+      return GLOBAL_OBJECTS.has(node.text) || aliases.has(node.text);
+    }
+    if (ts.isPropertyAccessExpression(node)) {
+      return GLOBAL_OBJECTS.has(node.name.text) && isGlobalObject(node.expression);
+    }
+    if (ts.isElementAccessExpression(node)) {
+      const key = literalText(node.argumentExpression);
+      return key !== undefined && GLOBAL_OBJECTS.has(key) && isGlobalObject(node.expression);
+    }
+    return false;
+  };
+  const isNavigator = (expression: ts.Expression): boolean => {
+    const node = skipParentheses(expression);
+    if (ts.isIdentifier(node)) {
+      return node.text === "navigator";
+    }
+    if (ts.isPropertyAccessExpression(node)) {
+      return node.name.text === "navigator" && isGlobalObject(node.expression);
+    }
+    if (ts.isElementAccessExpression(node)) {
+      return (
+        literalText(node.argumentExpression) === "navigator" && isGlobalObject(node.expression)
+      );
+    }
+    return false;
+  };
+  const createRequireNames = createRequireBindings(sourceFile);
+  // `createRequire`, `module.createRequire`, or a local name it was imported or
+  // destructured as (`import { createRequire as cr } from "node:module"`).
+  const isCreateRequire = (callee: ts.Expression): boolean => {
+    const node = skipParentheses(callee);
+    if (ts.isIdentifier(node)) {
+      return node.text === "createRequire" || createRequireNames.has(node.text);
+    }
+    return ts.isPropertyAccessExpression(node) && node.name.text === "createRequire";
+  };
+  const requireNames = createRequireResults(sourceFile, isCreateRequire);
+  // `require(…)`, `module.require(…)`, `createRequire(url)(…)`, or a variable that holds
+  // `createRequire(url)`.
+  const isRequire = (callee: ts.Expression): boolean => {
+    const node = skipParentheses(callee);
+    if (ts.isIdentifier(node)) {
+      return node.text === "require" || requireNames.has(node.text);
+    }
+    if (ts.isPropertyAccessExpression(node)) {
+      return node.name.text === "require";
+    }
+    return ts.isCallExpression(node) && isCreateRequire(node.expression);
+  };
+  // `process.getBuiltinModule("node:net")` loads a builtin with no import at all.
+  const isGetBuiltinModule = (callee: ts.Expression): boolean => {
+    const node = skipParentheses(callee);
+    return (
+      (ts.isIdentifier(node) && node.text === "getBuiltinModule") ||
+      (ts.isPropertyAccessExpression(node) && node.name.text === "getBuiltinModule")
+    );
+  };
+  const moduleFinding = (
+    node: ts.Node,
+    specifier: ts.Expression | undefined,
+    api: (text: string) => string,
+  ) => {
+    const text = specifier === undefined ? undefined : literalText(specifier);
+    if (text === undefined) {
+      findings.push({ line: lineOf(node), api: api("<computed>"), unreadable: true });
+      return;
+    }
+    const kind = classifyModule(text);
+    if (kind === "network") {
+      findings.push({ line: lineOf(node), api: api(`"${text}"`) });
+    } else if (kind === "unreadable") {
+      const shown = text.length > 40 ? `${text.slice(0, 40)}…` : text;
+      findings.push({ line: lineOf(node), api: api(`"${shown}"`), unreadable: true });
+    }
+  };
+  // A global reached by name: a network primitive, or code run from a string.
+  const globalFinding = (node: ts.Node, name: string): void => {
+    if (FORBIDDEN_GLOBALS.has(name)) {
+      findings.push({ line: lineOf(node), api: name });
+    } else if (CODE_GLOBALS.has(name)) {
+      findings.push({ line: lineOf(node), api: name, unreadable: true });
+    }
+  };
+
   const visit = (node: ts.Node): void => {
     // `import ... from "node:net"` — but a type-only import creates no
     // runtime capability, and several files legitimately import only the
     // `Server`/`Socket` types to annotate a value they never construct.
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const specifier = node.moduleSpecifier.text;
-      if (FORBIDDEN_MODULES.has(specifier) && !isTypeOnlyImport(node)) {
-        findings.push({ line: lineOf(node), api: `import "${specifier}"` });
-      }
+    if (ts.isImportDeclaration(node) && !isTypeOnlyImport(node)) {
+      moduleFinding(node, node.moduleSpecifier, (text) => `import ${text}`);
     }
-    // `require("node:net")`
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const [first] = node.arguments;
-      if (
-        node.expression.text === "require" &&
-        first !== undefined &&
-        ts.isStringLiteral(first) &&
-        FORBIDDEN_MODULES.has(first.text)
-      ) {
-        findings.push({ line: lineOf(node), api: `require("${first.text}")` });
-      }
-    }
-    // `navigator.sendBeacon(...)`
+    // `import net = require("node:net")`, TypeScript's own form of `require`.
     if (
-      ts.isPropertyAccessExpression(node) &&
-      node.name.text === "sendBeacon" &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "navigator"
+      ts.isImportEqualsDeclaration(node) &&
+      !node.isTypeOnly &&
+      ts.isExternalModuleReference(node.moduleReference)
+    ) {
+      moduleFinding(node, node.moduleReference.expression, (text) => `require(${text})`);
+    }
+    // `export { connect } from "node:net"` and `export * from "node:net"` hand the
+    // module's functions on, and a file that imports them imports only a local module.
+    if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier !== undefined &&
+      !isTypeOnlyExport(node)
+    ) {
+      moduleFinding(node, node.moduleSpecifier, (text) => `export from ${text}`);
+    }
+    if (ts.isCallExpression(node)) {
+      // `await import("node:net")`
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        moduleFinding(node, node.arguments[0], (text) => `import(${text})`);
+      } else if (isRequire(node.expression)) {
+        moduleFinding(node, node.arguments[0], (text) => `require(${text})`);
+      } else if (isGetBuiltinModule(node.expression)) {
+        moduleFinding(node, node.arguments[0], (text) => `getBuiltinModule(${text})`);
+      }
+    }
+    // `navigator.sendBeacon(...)`, also as `window.navigator.sendBeacon` or with a
+    // literal key.
+    if (
+      (ts.isPropertyAccessExpression(node) &&
+        node.name.text === "sendBeacon" &&
+        isNavigator(node.expression)) ||
+      (ts.isElementAccessExpression(node) &&
+        literalText(node.argumentExpression) === "sendBeacon" &&
+        isNavigator(node.expression))
     ) {
       findings.push({ line: lineOf(node), api: "navigator.sendBeacon" });
+    }
+    // `globalThis.fetch`, `window.WebSocket`
+    if (ts.isPropertyAccessExpression(node) && isGlobalObject(node.expression)) {
+      globalFinding(node, node.name.text);
+    }
+    // `globalThis["fetch"]`; and `globalThis["fe" + "tch"]` or `globalThis[name]`, which
+    // no scan can read, so it is refused whatever the policy says.
+    if (ts.isElementAccessExpression(node) && isGlobalObject(node.expression)) {
+      const key = literalText(node.argumentExpression);
+      if (key === undefined) {
+        findings.push({
+          line: lineOf(node),
+          api: `${node.expression.getText(sourceFile)}[<computed>]`,
+          unreadable: true,
+        });
+      } else {
+        globalFinding(node, key);
+      }
+    }
+    // `const { fetch } = globalThis`. The renaming form `{ fetch: f }` is already a
+    // reference to the name `fetch` below; a computed key cannot be read.
+    if (
+      ts.isBindingElement(node) &&
+      ts.isObjectBindingPattern(node.parent) &&
+      ts.isVariableDeclaration(node.parent.parent) &&
+      node.parent.parent.initializer !== undefined &&
+      isGlobalObject(node.parent.parent.initializer)
+    ) {
+      if (node.propertyName !== undefined && ts.isComputedPropertyName(node.propertyName)) {
+        const key = literalText(node.propertyName.expression);
+        if (key === undefined) {
+          findings.push({ line: lineOf(node), api: "destructured <computed>", unreadable: true });
+        } else {
+          globalFinding(node, key);
+        }
+      } else if (node.propertyName === undefined && ts.isIdentifier(node.name)) {
+        globalFinding(node, node.name.text);
+      }
     }
     // A reference to an ambient global: `fetch(...)`, `new WebSocket(...)`,
     // and also the aliasing forms (`const f = fetch`) that a call-only
     // check would walk straight past.
-    if (ts.isIdentifier(node) && FORBIDDEN_GLOBALS.has(node.text) && isGlobalReference(node)) {
-      findings.push({ line: lineOf(node), api: node.text });
+    if (
+      ts.isIdentifier(node) &&
+      (FORBIDDEN_GLOBALS.has(node.text) || CODE_GLOBALS.has(node.text)) &&
+      isGlobalReference(node)
+    ) {
+      globalFinding(node, node.text);
     }
     ts.forEachChild(node, visit);
   };
   ts.forEachChild(sourceFile, visit);
   return findings;
+}
+
+function skipParentheses(node: ts.Expression): ts.Expression {
+  let current = node;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isNonNullExpression(current) ||
+    ts.isSatisfiesExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+/** The text of a string literal or a template without substitutions; otherwise undefined. */
+function literalText(node: ts.Expression): string | undefined {
+  const inner = skipParentheses(node);
+  if (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) {
+    return inner.text;
+  }
+  return undefined;
+}
+
+/**
+ * Local names of `createRequire`: imported under another name, or destructured from
+ * `node:module`, such as `const { createRequire: cr } = module`.
+ */
+function createRequireBindings(sourceFile: ts.SourceFile): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportSpecifier(node) && (node.propertyName ?? node.name).text === "createRequire") {
+      names.add(node.name.text);
+    }
+    if (ts.isBindingElement(node) && ts.isIdentifier(node.name)) {
+      const property =
+        node.propertyName !== undefined && ts.isIdentifier(node.propertyName)
+          ? node.propertyName.text
+          : node.name.text;
+      if (property === "createRequire") {
+        names.add(node.name.text);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(sourceFile, visit);
+  return names;
+}
+
+/** Variables that hold `createRequire(url)`, which loads modules as `require` does. */
+function createRequireResults(
+  sourceFile: ts.SourceFile,
+  isCreateRequire: (callee: ts.Expression) => boolean,
+): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer !== undefined
+    ) {
+      const initializer = skipParentheses(node.initializer);
+      if (ts.isCallExpression(initializer) && isCreateRequire(initializer.expression)) {
+        names.add(node.name.text);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(sourceFile, visit);
+  return names;
+}
+
+/** Variables that hold the global object, such as `const g = globalThis`. */
+function globalObjectAliases(sourceFile: ts.SourceFile): Set<string> {
+  const aliases = new Set<string>();
+  const isGlobalObjectExpression = (expression: ts.Expression): boolean => {
+    const node = skipParentheses(expression);
+    if (ts.isIdentifier(node)) {
+      return GLOBAL_OBJECTS.has(node.text) || aliases.has(node.text);
+    }
+    if (ts.isPropertyAccessExpression(node)) {
+      return GLOBAL_OBJECTS.has(node.name.text) && isGlobalObjectExpression(node.expression);
+    }
+    return false;
+  };
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer !== undefined &&
+      isGlobalObjectExpression(node.initializer)
+    ) {
+      aliases.add(node.name.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(sourceFile, visit);
+  return aliases;
+}
+
+function isTypeOnlyExport(node: ts.ExportDeclaration): boolean {
+  if (node.isTypeOnly) {
+    return true;
+  }
+  const clause = node.exportClause;
+  if (clause !== undefined && ts.isNamedExports(clause)) {
+    return clause.elements.length > 0 && clause.elements.every((element) => element.isTypeOnly);
+  }
+  return false;
 }
 
 function isTypeOnlyImport(node: ts.ImportDeclaration): boolean {
@@ -189,6 +564,10 @@ function isGlobalReference(node: ts.Identifier): boolean {
     return true;
   }
   if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
+    return false;
+  }
+  // `x: Function` names a type; no code runs.
+  if (ts.isTypeReferenceNode(parent)) {
     return false;
   }
   if ((ts.isPropertyAssignment(parent) || ts.isPropertySignature(parent)) && parent.name === node) {
@@ -272,7 +651,13 @@ export function checkPolicy({ files, policy }: CheckInput): string[] {
   }
 
   for (const [file, source] of files) {
-    const findings = scanSource(source, file);
+    const scanned = scanSource(source, file);
+    for (const finding of scanned.filter((f) => f.unreadable)) {
+      violations.push(
+        `${file}: line ${finding.line} uses ${finding.api}, which no scan or reviewer can read — name the global or the module literally`,
+      );
+    }
+    const findings = scanned.filter((f) => !f.unreadable);
     const grant = grantsByFile.get(file);
     const annotation = readAnnotation(source);
 

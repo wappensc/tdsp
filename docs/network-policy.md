@@ -79,11 +79,24 @@ No single check is enough; each covers what the others cannot see (SPECIFICATION
 
 | Layer | Catches | Blind to |
 | --- | --- | --- |
-| `pnpm run netcheck` ([tools/netcheck.ts](../tools/netcheck.ts)) — a static scanner | Network primitives in first-party source, including ambient globals such as `fetch` and `WebSocket` that no import reveals | Third-party code; anything computed at runtime |
+| `pnpm run netcheck` ([tools/netcheck.ts](../tools/netcheck.ts)) — a static scanner | Network primitives in first-party source, including ambient globals such as `fetch` and `WebSocket` that no import reveals, also as a property of `globalThis`, `window`, `self` or `global`, and network modules loaded by `import()`, `require`, `createRequire`, `process.getBuiltinModule` or re-exported. Of Node's builtins only those listed as network-free pass, so one a later Node adds is a finding until someone reads it. What no one can read fails whatever the policy says: a computed key on the global object, a module specifier that is not a literal, `eval`, the `Function` constructor, `node:vm`, and a `data:` or `blob:` module | Third-party code; programs a file starts and code it runs in a worker (below); loaders reached through the DOM, such as an element's `src` or a CSS `url()`; anything else computed at runtime |
 | `pnpm run depcruise` ([.dependency-cruiser.cjs](../.dependency-cruiser.cjs)) | The engine, the profile or the port interface depending on a concrete adapter; any package importing a transport module (`net`, `http`, `tls`, `ws`, `y-websocket`, …) | Ambient globals; third-party internals |
 | The Vitest runtime guard ([tools/network-guard.ts](../tools/network-guard.ts)) | Any JavaScript connection attempt during a test, **third-party libraries included**: it patches `net.Socket.prototype.connect`, which a global `fetch()` passes through too, and refuses any non-loopback TCP destination. It also refuses a DNS query for a name that is not loopback, through `node:dns` or `node:dns/promises`, and any UDP datagram from `node:dgram`, loopback included, since nothing here sends one | Native modules; programs a test starts; code no test exercises |
 | A `connect-src` Content Security Policy | Any connection a browser page attempts, at real runtime | Only covers the browser; this repository ships no page, so setting it is the application's part (for example `connect-src 'self' http://127.0.0.1:*`) |
 | The CI job `network-isolation` | **Everything, native modules included**: the whole test suite runs as a user whose non-loopback egress the kernel refuses (`iptables -m owner`), after a canary proves the block is in effect | Only what the suite exercises, and only in CI |
+
+**Programs a file starts.** `node:child_process`, `node:worker_threads` and `node:cluster`
+are not network primitives to netcheck, though a program a file starts can reach anything.
+None of the three destination classes describes what such a program reaches, so a grant
+would misstate it. Files that start programs
+today: the email bridge runs `gpg`, the Signal bridge runs `signal-cli`, and the test
+infrastructure runs `docker`, `gpg` and the bridges. The runtime guard does not see a
+child process either, since it patches only the test worker's own Node. What does see one
+is the `network-isolation` job: the kernel refuses non-loopback egress to the whole user
+the suite runs as, child processes included; a daemon a program hands its work to, such as
+Docker's, runs as another user and is not covered. Name matching makes one exception: a
+`Worker` (from `worker_threads` or the browser's) counts as a primitive, since the browser's
+loads its script from a URL.
 
 The native case is real: `@matrix-org/matrix-sdk-crypto-nodejs` is a Rust binding that
 does not go through Node's network stack, so only the kernel-level block would see it

@@ -100,6 +100,198 @@ describe("scanSource", () => {
   });
 });
 
+/**
+ * Each form reaches the same primitive as one of the cases above, written so that a scan
+ * looking only for the bare name or a static `import` walks past it.
+ */
+describe("scanSource — other ways to reach the same primitives", () => {
+  it.each([
+    ['globalThis.fetch("http://x");', "fetch"],
+    ['window.fetch("http://x");', "fetch"],
+    ['new self.WebSocket("ws://x");', "WebSocket"],
+    ['global.fetch("http://x");', "fetch"],
+    ['window.self.fetch("http://x");', "fetch"],
+    ['(globalThis as any).fetch("http://x");', "fetch"],
+    ['const g = globalThis;\ng.fetch("http://x");', "fetch"],
+    ['globalThis["fetch"]("http://x");', "fetch"],
+    ["window[`WebSocket`];", "WebSocket"],
+    ['globalThis["window"].fetch("http://x");', "fetch"],
+    ["const { fetch } = globalThis;", "fetch"],
+    ['const { ["fetch"]: f } = window;', "fetch"],
+  ])("finds a global reached through the global object: %s", (source, api) => {
+    expect(scanSource(source).map((f) => f.api)).toEqual([api]);
+  });
+
+  it.each([
+    ['await import("node:net");', 'import("node:net")'],
+    ['createRequire(import.meta.url)("net");', 'require("net")'],
+    ['module.createRequire(import.meta.url)("net");', 'require("net")'],
+    ['const load = createRequire(import.meta.url);\nload("node:tls");', 'require("node:tls")'],
+    ['import net = require("net");', 'require("net")'],
+    ['export { connect } from "node:net";', 'export from "node:net"'],
+    ['export * from "node:net";', 'export from "node:net"'],
+    ['export * as net from "net";', 'export from "net"'],
+  ])("finds a module loaded without a static import: %s", (source, api) => {
+    expect(scanSource(source).map((f) => f.api)).toEqual([api]);
+  });
+
+  it.each(["node:dns", "dns", "node:dns/promises", "dns/promises", "undici", "ws/lib/websocket"])(
+    "finds the module %s",
+    (specifier) => {
+      expect(scanSource(`import x from "${specifier}";`).map((f) => f.api)).toEqual([
+        `import "${specifier}"`,
+      ]);
+    },
+  );
+
+  it.each([
+    'window.navigator.sendBeacon("/x", "y");',
+    'globalThis.navigator.sendBeacon("/x", "y");',
+    'navigator["sendBeacon"]("/x", "y");',
+  ])("finds sendBeacon reached through the global object: %s", (source) => {
+    expect(scanSource(source).map((f) => f.api)).toEqual(["navigator.sendBeacon"]);
+  });
+
+  it.each([
+    ['new Image().src = "http://x";', "Image"],
+    ['new Audio("http://x");', "Audio"],
+    ['new Worker("http://x/w.js");', "Worker"],
+    ['new SharedWorker("http://x/w.js");', "SharedWorker"],
+    ['new FontFace("n", "url(http://x)");', "FontFace"],
+    ['importScripts("http://x/s.js");', "importScripts"],
+    ['new WebTransport("https://x");', "WebTransport"],
+    ["new webkitRTCPeerConnection();", "webkitRTCPeerConnection"],
+  ])("finds a browser loader: %s", (source, api) => {
+    expect(scanSource(source).map((f) => f.api)).toEqual([api]);
+  });
+
+  it.each([
+    ['globalThis["fe" + "tch"]("http://x");', "globalThis[<computed>]"],
+    ["window[name];", "window[<computed>]"],
+    ["const { [name]: f } = globalThis;", "destructured <computed>"],
+    ["await import(specifier);", "import(<computed>)"],
+    ["require(specifier);", "require(<computed>)"],
+    ["createRequire(import.meta.url)(specifier);", "require(<computed>)"],
+  ])("marks a form no scan can read as unreadable: %s", (source, api) => {
+    expect(scanSource(source)).toEqual([{ line: 1, api, unreadable: true }]);
+  });
+
+  it("still ignores what is no network primitive in the same forms", () => {
+    expect(
+      scanSource(`
+        globalThis.crypto.getRandomValues(new Uint8Array(8));
+        new URLSearchParams(window.location.search);
+        globalThis["crypto"];
+        const { crypto } = globalThis;
+        await import("./local.js");
+        export { x } from "./local.js";
+        export type { Socket } from "node:net";
+        import type net = require("node:net");
+        require("node:fs");
+        client.navigator.sendBeacon("/x");
+      `),
+    ).toEqual([]);
+  });
+
+  it("does not take a module whose name only begins like a network module for one", () => {
+    expect(scanSource('import x from "netmask"; import y from "dnsimple";')).toEqual([]);
+  });
+});
+
+describe("scanSource — builtins, loaders and code from a string", () => {
+  it.each([
+    ['process.getBuiltinModule("node:net");', 'getBuiltinModule("node:net")'],
+    ['globalThis.process.getBuiltinModule("tls");', 'getBuiltinModule("tls")'],
+    [
+      'const { getBuiltinModule } = process;\ngetBuiltinModule("http");',
+      'getBuiltinModule("http")',
+    ],
+  ])("finds a builtin loaded with getBuiltinModule: %s", (source, api) => {
+    expect(scanSource(source).map((f) => f.api)).toEqual([api]);
+  });
+
+  it("marks getBuiltinModule with a computed name as unreadable", () => {
+    expect(scanSource("process.getBuiltinModule(name);")).toEqual([
+      { line: 1, api: "getBuiltinModule(<computed>)", unreadable: true },
+    ]);
+  });
+
+  /**
+   * A builtin counts as able to reach the network unless it is known not to, so one a
+   * later Node adds is a finding until someone reads it.
+   */
+  it.each([
+    "_http_client",
+    "_http_agent",
+    "node:_tls_wrap",
+    "inspector",
+    "node:inspector/promises",
+    "repl",
+    "node:not-yet-a-builtin",
+  ])("finds the builtin %s, which is not known to be network-free", (specifier) => {
+    expect(scanSource(`import x from "${specifier}";`).map((f) => f.api)).toEqual([
+      `import "${specifier}"`,
+    ]);
+  });
+
+  it.each([
+    "node:fs",
+    "fs/promises",
+    "node:path",
+    "node:crypto",
+    "node:url",
+    "node:os",
+    "node:child_process",
+    "node:worker_threads",
+    "node:module",
+    "assert/strict",
+  ])("lets the network-free builtin %s pass", (specifier) => {
+    expect(scanSource(`import x from "${specifier}";`)).toEqual([]);
+  });
+
+  it("finds a module loaded from a server", () => {
+    expect(scanSource('await import("https://example.com/m.js");').map((f) => f.api)).toEqual([
+      'import("https://example.com/m.js")',
+    ]);
+  });
+
+  it.each([
+    ['eval("fetch(u)");', "eval"],
+    ['globalThis.eval("fetch(u)");', "eval"],
+    ['new Function("return fetch")();', "Function"],
+    ['Function("return fetch")();', "Function"],
+    ['window["Function"]("return fetch")();', "Function"],
+    ["const run = eval;", "eval"],
+  ])("marks code run from a string as unreadable: %s", (source, api) => {
+    expect(scanSource(source)).toEqual([{ line: 1, api, unreadable: true }]);
+  });
+
+  it.each([
+    ['import vm from "node:vm";', 'import "node:vm"'],
+    ['const vm = require("vm");', 'require("vm")'],
+    ['await import("data:text/javascript,fetch(u)");', 'import("data:text/javascript,fetch(u)")'],
+    ['import "blob:https://example.com/1";', 'import "blob:https://example.com/1"'],
+  ])("marks a module that runs code no scan reads as unreadable: %s", (source, api) => {
+    expect(scanSource(source)).toEqual([{ line: 1, api, unreadable: true }]);
+  });
+
+  it.each([
+    ['import { createRequire as cr } from "node:module";\ncr(import.meta.url)("net");', 2],
+    [
+      'import { createRequire as cr } from "node:module";\nconst load = cr(import.meta.url);\nload("net");',
+      3,
+    ],
+    ['const { createRequire: cr } = module;\ncr(import.meta.url)("net");', 2],
+    ['module.require("net");', 1],
+  ])("finds require under another name: %s", (source, line) => {
+    expect(scanSource(source)).toEqual([{ line, api: 'require("net")' }]);
+  });
+
+  it("does not take the type Function for code run from a string", () => {
+    expect(scanSource("let callback: Function | undefined;")).toEqual([]);
+  });
+});
+
 describe("readAnnotation", () => {
   it.each([
     ["loopback", "// network-policy: loopback — talks to the local bridge"],
@@ -212,6 +404,14 @@ describe("checkPolicy — the zone rules outrank whatever an entry claims", () =
   it("rejects a stale entry for a file that no longer touches the network", () => {
     const violations = check({ [GRANTED.file]: "export const x = 1;" }, { grants: [GRANTED] });
     expect(violations.join("\n")).toContain("uses no network primitive");
+  });
+
+  it("refuses a form no scan can read, even in a file with a grant", () => {
+    const violations = check(
+      { [GRANTED.file]: '// network-policy: loopback\nglobalThis["fe" + "tch"]("http://x");' },
+      { grants: [GRANTED] },
+    );
+    expect(violations.join("\n")).toContain("which no scan or reviewer can read");
   });
 
   it("rejects an entry for a file that does not exist at all", () => {
