@@ -76,6 +76,45 @@ describe("depcruise reads the network modules from tools/network-modules.json", 
   });
 });
 
+describe("depcruise reads the packages network-policy.json marks network", () => {
+  it("refuses a package that only the policy marks network", () => {
+    // Evaluates the config afresh against a policy whose one `network` entry is in no other
+    // list, so that only reading the policy can refuse it.
+    const policyPath = require.resolve("../network-policy.json");
+    const configPath = require.resolve("../.dependency-cruiser.cjs");
+    const saved = require.cache[policyPath];
+    delete require.cache[configPath];
+    require.cache[policyPath] = {
+      id: policyPath,
+      filename: policyPath,
+      loaded: true,
+      exports: {
+        grants: [],
+        packages: [{ name: "policy-only-lib", kind: "network", reason: "Fixture." }],
+      },
+    } as NodeJS.Module;
+    try {
+      const fresh = require(configPath) as { forbidden: Rule[] };
+      const path = fresh.forbidden.find((r) => r.name === "no-network-packages-in-packages")?.to
+        .path;
+      expect(modules.packages.network.map((entry) => entry.name)).not.toContain("policy-only-lib");
+      expect(new RegExp(path ?? "(?!)").test("policy-only-lib")).toBe(true);
+      expect(
+        new RegExp(rule("no-network-packages-in-packages").to.path ?? "(?!)").test(
+          "policy-only-lib",
+        ),
+      ).toBe(false);
+    } finally {
+      if (saved === undefined) {
+        delete require.cache[policyPath];
+      } else {
+        require.cache[policyPath] = saved;
+      }
+      delete require.cache[configPath];
+    }
+  });
+});
+
 describe("netcheck reads the same lists", () => {
   it("finds every package of the list, and lets every network-free builtin pass", () => {
     for (const entry of modules.packages.network) {
