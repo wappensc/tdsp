@@ -393,6 +393,14 @@ describe("scanSource — the global object and loaders, further forms", () => {
     ],
     ['const o = { m() { return new this.constructor("x"); } };', ".constructor(…)"],
     ['class C { m() { return this.constructor("x"); } }', ".constructor(…)"],
+    ['class A { static f = new this.constructor("return fetch")(); }', ".constructor(…)"],
+    ['class A { static f = () => new this.constructor("x"); }', ".constructor(…)"],
+    ['class B { static { new this.constructor("return fetch")()(); } }', ".constructor(…)"],
+    [
+      'class C { static m() { return new this.constructor("return fetch")(); } }',
+      ".constructor(…)",
+    ],
+    ['class D { static get g() { return new this.constructor("x"); } }', ".constructor(…)"],
     [
       'class C { m() { return function () { return new this.constructor("x"); }; } }',
       ".constructor(…)",
@@ -434,7 +442,9 @@ describe("scanSource — the global object and loaders, further forms", () => {
         class Copyable {
           copy() { return new this.constructor(this.value); }
           map() { return items.map((item) => new this.constructor(item)); }
-          static of = () => new this.constructor();
+          field = () => new this.constructor();
+          constructor() { this.twin = () => new this.constructor(); }
+          get clone() { return new this.constructor(); }
         }
         const name = request.constructor.name;
         if (a.constructor === b.constructor) {}

@@ -552,10 +552,11 @@ function isConstructorAccess(callee: ts.Expression): boolean {
 }
 
 /**
- * `this.constructor` where `this` is a class's instance: in a method, accessor, constructor,
- * field or static block of a class, with only arrow functions in between, which keep the
- * class's `this`. In a `function` or an object literal's method, `this` is whatever a
- * caller binds with `.call`, a function among them.
+ * `this.constructor` where `this` is a class's instance: in a non-static method, accessor,
+ * field or the constructor of a class, with only arrow functions in between, which keep
+ * the class's `this`. In a static member or a static block, `this` is the class itself, a
+ * function, so `this.constructor` is `Function`. In a `function` or an object literal's
+ * method, `this` is whatever a caller binds with `.call`, a function among them.
  */
 function isClassInstanceConstructor(callee: ts.Expression): boolean {
   const node = skipParentheses(callee);
@@ -568,15 +569,22 @@ function isClassInstanceConstructor(callee: ts.Expression): boolean {
       scope = scope.parent;
       continue;
     }
+    if (ts.isConstructorDeclaration(scope)) {
+      return ts.isClassLike(scope.parent);
+    }
     if (
       ts.isMethodDeclaration(scope) ||
-      ts.isConstructorDeclaration(scope) ||
       ts.isGetAccessorDeclaration(scope) ||
       ts.isSetAccessorDeclaration(scope) ||
-      ts.isPropertyDeclaration(scope) ||
-      ts.isClassStaticBlockDeclaration(scope)
+      ts.isPropertyDeclaration(scope)
     ) {
-      return ts.isClassLike(scope.parent);
+      const isStatic = (ts.getModifiers(scope) ?? []).some(
+        (modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword,
+      );
+      return ts.isClassLike(scope.parent) && !isStatic;
+    }
+    if (ts.isClassStaticBlockDeclaration(scope)) {
+      return false;
     }
     if (ts.isFunctionLike(scope) || ts.isSourceFile(scope)) {
       return false;

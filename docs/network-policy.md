@@ -129,8 +129,8 @@ in these forms:
 computed key on the global object or in a destructuring of it; a module specifier that is
 not a literal; `eval` and the `Function` constructor other than in `===`, `!==` or on the
 right of `instanceof`; `node:vm`; a `data:` or `blob:` module; `.constructor(…)` called or
-built with `new`, except `new this.constructor(…)` in a class's own code; a `Worker` with
-`eval`; `setTimeout` or `setInterval` with a string; `process.binding`,
+built with `new`, except `new this.constructor(…)` in a class's non-static code; a `Worker`
+with `eval`; `setTimeout` or `setInterval` with a string; `process.binding`,
 `process._linkedBinding`, `process.dlopen` and `Module._load`; and a loader (`require`,
 `createRequire`, `getBuiltinModule`) passed on, stored or assigned instead of called.
 

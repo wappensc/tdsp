@@ -44,9 +44,9 @@ parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wa
   `navigator.sendBeacon` through a variable (#142). Unreadable now as well: `process.binding`,
   `process._linkedBinding`, `process.dlopen` and `Module._load`; a loader passed on instead of
   called; `.constructor(…)` called or built with `new`, except `new this.constructor(…)` in a
-  class's own code; a `Worker` with `eval`; `setTimeout` or `setInterval` with a string.
-  `scanSource` takes an optional `packages` set (`collectPackages`): given it, a bare module
-  name that is neither declared nor a builtin of the running Node fails.
+  class's non-static code; a `Worker` with `eval`; `setTimeout` or `setInterval` with a
+  string. `scanSource` takes an optional `packages` set (`collectPackages`): given it, a bare
+  module name that is neither declared nor a builtin of the running Node fails.
   docs/network-policy.md, "What netcheck reads", lists what the scan still does not see.
 
 ## v2.0.0 — 2026-11-06 · implements TDSP 2.0
