@@ -198,6 +198,100 @@ describe("scanSource — other ways to reach the same primitives", () => {
   });
 });
 
+describe("scanSource — builtins, loaders and code from a string", () => {
+  it.each([
+    ['process.getBuiltinModule("node:net");', 'getBuiltinModule("node:net")'],
+    ['globalThis.process.getBuiltinModule("tls");', 'getBuiltinModule("tls")'],
+    [
+      'const { getBuiltinModule } = process;\ngetBuiltinModule("http");',
+      'getBuiltinModule("http")',
+    ],
+  ])("finds a builtin loaded with getBuiltinModule: %s", (source, api) => {
+    expect(scanSource(source).map((f) => f.api)).toEqual([api]);
+  });
+
+  it("marks getBuiltinModule with a computed name as unreadable", () => {
+    expect(scanSource("process.getBuiltinModule(name);")).toEqual([
+      { line: 1, api: "getBuiltinModule(<computed>)", unreadable: true },
+    ]);
+  });
+
+  /**
+   * A builtin counts as able to reach the network unless it is known not to, so one a
+   * later Node adds is a finding until someone reads it.
+   */
+  it.each([
+    "_http_client",
+    "_http_agent",
+    "node:_tls_wrap",
+    "inspector",
+    "node:inspector/promises",
+    "repl",
+    "node:not-yet-a-builtin",
+  ])("finds the builtin %s, which is not known to be network-free", (specifier) => {
+    expect(scanSource(`import x from "${specifier}";`).map((f) => f.api)).toEqual([
+      `import "${specifier}"`,
+    ]);
+  });
+
+  it.each([
+    "node:fs",
+    "fs/promises",
+    "node:path",
+    "node:crypto",
+    "node:url",
+    "node:os",
+    "node:child_process",
+    "node:worker_threads",
+    "node:module",
+    "assert/strict",
+  ])("lets the network-free builtin %s pass", (specifier) => {
+    expect(scanSource(`import x from "${specifier}";`)).toEqual([]);
+  });
+
+  it("finds a module loaded from a server", () => {
+    expect(scanSource('await import("https://example.com/m.js");').map((f) => f.api)).toEqual([
+      'import("https://example.com/m.js")',
+    ]);
+  });
+
+  it.each([
+    ['eval("fetch(u)");', "eval"],
+    ['globalThis.eval("fetch(u)");', "eval"],
+    ['new Function("return fetch")();', "Function"],
+    ['Function("return fetch")();', "Function"],
+    ['window["Function"]("return fetch")();', "Function"],
+    ["const run = eval;", "eval"],
+  ])("marks code run from a string as unreadable: %s", (source, api) => {
+    expect(scanSource(source)).toEqual([{ line: 1, api, unreadable: true }]);
+  });
+
+  it.each([
+    ['import vm from "node:vm";', 'import "node:vm"'],
+    ['const vm = require("vm");', 'require("vm")'],
+    ['await import("data:text/javascript,fetch(u)");', 'import("data:text/javascript,fetch(u)")'],
+    ['import "blob:https://example.com/1";', 'import "blob:https://example.com/1"'],
+  ])("marks a module that runs code no scan reads as unreadable: %s", (source, api) => {
+    expect(scanSource(source)).toEqual([{ line: 1, api, unreadable: true }]);
+  });
+
+  it.each([
+    ['import { createRequire as cr } from "node:module";\ncr(import.meta.url)("net");', 2],
+    [
+      'import { createRequire as cr } from "node:module";\nconst load = cr(import.meta.url);\nload("net");',
+      3,
+    ],
+    ['const { createRequire: cr } = module;\ncr(import.meta.url)("net");', 2],
+    ['module.require("net");', 1],
+  ])("finds require under another name: %s", (source, line) => {
+    expect(scanSource(source)).toEqual([{ line, api: 'require("net")' }]);
+  });
+
+  it("does not take the type Function for code run from a string", () => {
+    expect(scanSource("let callback: Function | undefined;")).toEqual([]);
+  });
+});
+
 describe("readAnnotation", () => {
   it.each([
     ["loopback", "// network-policy: loopback — talks to the local bridge"],
