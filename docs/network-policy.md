@@ -91,15 +91,15 @@ may reach what the package's main entry does not; so is a `#` import, which pack
 can map to anything. Not listed are paths, Node's builtins (netcheck's own list decides
 those) and the workspace's own packages, whose source the scan reads itself;
 `*.test.ts` files are not scanned, so a package only tests import needs no entry. An entry
-no scanned file imports fails as stale.
+no scanned file imports fails as stale. The packages netcheck itself knows to reach the
+network (`ws`, `undici`, `nodemailer`, …) stay a finding whatever an entry says.
 
 A workspace package is first-party only when its name is in the `@tdsp/` scope and every
 package.json that depends on it, the root's included, does so with `workspace:`. pnpm links a
 workspace package only for that protocol; with a version range it may install the package of
 that name from npm instead, and package.json files are not the CI role's. A workspace package
 outside the scope, or a dependency on one of its own with any other version spec, fails, and
-an import of that name then needs an entry like any other package. The packages netcheck itself knows to reach the
-network (`ws`, `undici`, `nodemailer`, …) stay a finding whatever an entry says.
+an import of that name then needs an entry like any other package.
 
 The file is the CI role's, so a new dependency of first-party code needs the CI role once.
 An entry names a package, not a version: an update of a `network-free` package does not reach
