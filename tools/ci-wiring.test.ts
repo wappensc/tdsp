@@ -200,6 +200,59 @@ describe("the CI workflow cannot be sidestepped from outside the CI role's files
   });
 });
 
+describe("CODEOWNERS gives the CI role what decides how the checks run", () => {
+  it("reads CODEOWNERS as GitHub does, so the next test means something", () => {
+    expect(owners("tools/netcheck.ts")).toEqual(["@wappensc/ci"]);
+    expect(owners("bridges/email-bridge/src/auth.security.test.ts")).toEqual(["@wappensc/ci"]);
+    expect(owners("infra/matrix-testserver/health.ts")).toEqual(["@wappensc/ci"]);
+    expect(owners("infra/email-l4/bridges.ts")).toEqual([]);
+    expect(owners("README.md")).toEqual([]);
+    expect(owners("packages/reconciliation/src/index.ts")).toEqual([]);
+  });
+
+  it.each([
+    "pnpm-workspace.yaml",
+    ".npmrc",
+    "packages/reconciliation/.npmrc",
+    "bridges/email-bridge/.npmrc",
+    ".pnpmfile.cjs",
+    ".pnpmfile.mjs",
+  ])("gives %s to the CI role: pnpm's configuration can decide what runs", (path) => {
+    expect(owners(path)).toEqual(["@wappensc/ci"]);
+  });
+});
+
+/**
+ * The owners CODEOWNERS gives a repository path: those of the last pattern that matches it,
+ * read as GitHub reads one (gitignore syntax: a leading or inner `/` anchors a pattern to the
+ * root, a trailing `/` takes a directory's contents, `*` stays within one path segment).
+ */
+function owners(path: string): string[] {
+  let found: string[] = [];
+  for (const line of read(".github/CODEOWNERS").split("\n")) {
+    const [pattern, ...names] = line.replace(/#.*/, "").trim().split(/\s+/);
+    if (pattern === undefined || pattern === "") continue;
+    const anchored = pattern.startsWith("/") || pattern.slice(0, -1).includes("/");
+    const directory = pattern.endsWith("/");
+    const body = pattern
+      .replace(/^\//, "")
+      .replace(/\/$/, "")
+      .split("**")
+      .map((part) =>
+        part
+          .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+          .replace(/\*/g, "[^/]*")
+          .replace(/\?/g, "[^/]"),
+      )
+      .join(".*");
+    const regex = new RegExp(
+      `${anchored ? "^" : "^(?:.*/)?"}${body}${directory ? "/.*" : "(?:/.*)?"}$`,
+    );
+    if (regex.test(path)) found = names;
+  }
+  return found;
+}
+
 /** One job's block, from its key up to the next top-level job key. */
 function job(name: string): string {
   const workflow = read(".github/workflows/ci.yml");
