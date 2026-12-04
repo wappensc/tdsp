@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   checkPolicy,
+  collectPackages,
   collectSourceFiles,
   type NetworkPolicy,
   readAnnotation,
@@ -327,6 +328,113 @@ describe("scanSource — builtins, loaders and code from a string", () => {
   });
 });
 
+/** Further forms of the same kind; what stays unseen is in docs/network-policy.md. */
+describe("scanSource — the global object and loaders, further forms", () => {
+  it.each([
+    ['Reflect.get(globalThis, "fetch")("http://x");', "fetch"],
+    ['Object.getOwnPropertyDescriptor(window, "WebSocket");', "WebSocket"],
+    ['Reflect.getOwnPropertyDescriptor(self, "eval");', "eval"],
+    ["const { window: { fetch } } = globalThis;", "fetch"],
+    ["const { top: { fetch } } = window;", "fetch"],
+    ["function f({ fetch } = globalThis) {}", "fetch"],
+    ['window.top.fetch("http://x");', "fetch"],
+    ['window.parent.fetch("http://x");', "fetch"],
+    ["window.frames.WebSocket;", "WebSocket"],
+    ['window.opener.fetch("http://x");', "fetch"],
+    ['document.defaultView.fetch("http://x");', "fetch"],
+    ['frame.contentWindow.fetch("http://x");', "fetch"],
+  ])("finds a global reached another way: %s", (source, api) => {
+    expect(scanSource(source).map((f) => f.api)).toEqual([api]);
+  });
+
+  it.each([
+    'const n = navigator;\nn.sendBeacon("/x", "y");',
+    'const n = window.navigator;\nn.sendBeacon("/x", "y");',
+    "const { navigator: { sendBeacon } } = globalThis;",
+    "const { sendBeacon } = navigator;",
+    'Reflect.get(navigator, "sendBeacon");',
+  ])("finds sendBeacon reached another way: %s", (source) => {
+    expect(scanSource(source).map((f) => f.api)).toEqual(["navigator.sendBeacon"]);
+  });
+
+  it.each([
+    ['process.binding("tcp_wrap");', "process.binding"],
+    ['process._linkedBinding("x");', "process._linkedBinding"],
+    ["process.dlopen(module, path);", "process.dlopen"],
+    ['globalThis.process.binding("udp_wrap");', "globalThis.process.binding"],
+    ['Module._load("net");', "Module._load"],
+    ["const load = Module._load;", "Module._load"],
+  ])("refuses a loader below net and dgram: %s", (source, api) => {
+    expect(scanSource(source)).toEqual([{ line: 1, api, unreadable: true }]);
+  });
+
+  it.each([
+    ["const g = process.getBuiltinModule;", "process.getBuiltinModule as a value"],
+    ["const r = require;", "require as a value"],
+    ["run(require);", "require as a value"],
+    ["const options = { require };", "require as a value"],
+    ['require.call(null, "net");', "require as a value"],
+    ["const c = module.createRequire;", "module.createRequire as a value"],
+  ])("marks a loader passed on as unreadable: %s", (source, api) => {
+    expect(scanSource(source)).toEqual([{ line: 1, api, unreadable: true }]);
+  });
+
+  it.each([
+    ['(function () {}).constructor("return fetch")();', ".constructor(…)"],
+    ['new (async () => {}).constructor("return fetch");', ".constructor(…)"],
+    ['Object.getPrototypeOf(function* () {}).constructor("x");', ".constructor(…)"],
+    ['new Worker("w.js", { eval: true });', "Worker with eval"],
+    ['setTimeout("fetch(u)", 10);', "setTimeout(<string>)"],
+    ["window.setInterval(`fetch(u)`, 10);", "window.setInterval(<string>)"],
+    ['setTimeout("fe" + code, 10);', "setTimeout(<string>)"],
+  ])("marks code run from a string as unreadable: %s", (source, api) => {
+    expect(scanSource(source).filter((f) => f.unreadable)).toEqual([
+      { line: 1, api, unreadable: true },
+    ]);
+  });
+
+  it("finds a module that is neither a declared package nor a builtin this Node knows", () => {
+    const packages = new Set(["ws-free-lib"]);
+    expect(scanSource('import x from "quic";', "x.ts", { packages })).toEqual([
+      {
+        line: 1,
+        api: 'import "quic", neither a declared package nor a builtin this Node knows',
+        unreadable: true,
+      },
+    ]);
+    expect(scanSource('import x from "ws-free-lib/sub";', "x.ts", { packages })).toEqual([]);
+    expect(scanSource('import x from "./local.js";', "x.ts", { packages })).toEqual([]);
+    expect(scanSource('import x from "quic";', "x.ts")).toEqual([]);
+  });
+
+  it("takes a Worker with eval: false for a Worker, not for code from a string", () => {
+    expect(scanSource('new Worker("w.js", { type: "module", eval: false });')).toEqual([
+      { line: 1, api: "Worker" },
+    ]);
+  });
+
+  it("still lets the same forms pass where they run no code and reach nothing", () => {
+    expect(
+      scanSource(`
+        const C = this.constructor;
+        const copy = new this.constructor(value);
+        const name = request.constructor.name;
+        if (a.constructor === b.constructor) {}
+        setTimeout(resolve, 10);
+        setTimeout(() => run(), 10);
+        if (typeof require !== "undefined") {}
+        const path = require.resolve("x");
+        const rule = { require: /x/ };
+        rule.require.test("y");
+        const { top, parent } = layout;
+        Reflect.get(config, "fetch");
+        const s = window.top.location.href;
+        const t = Reflect.get(globalThis, "crypto");
+      `),
+    ).toEqual([]);
+  });
+});
+
 describe("readAnnotation", () => {
   it.each([
     ["loopback", "// network-policy: loopback — talks to the local bridge"],
@@ -472,10 +580,22 @@ describe("the repository itself", () => {
         fs.readFileSync(`${repoRoot}/network-policy.json`, "utf8"),
       ),
     ) as NetworkPolicy;
-    expect(checkPolicy({ files: collectSourceFiles(repoRoot), policy })).toEqual([]);
+    expect(
+      checkPolicy({
+        files: collectSourceFiles(repoRoot),
+        policy,
+        packages: collectPackages(repoRoot),
+      }),
+    ).toEqual([]);
   });
 
   it("actually scans a non-trivial number of files, so a broken glob cannot pass silently", () => {
     expect(collectSourceFiles(repoRoot).size).toBeGreaterThan(20);
+  });
+
+  it("reads the declared packages, so the unknown-module rule has something to compare", () => {
+    const packages = collectPackages(repoRoot);
+    expect(packages).toContain("typescript");
+    expect(packages).toContain("@tdsp/document-protocol");
   });
 });
