@@ -57,8 +57,53 @@ describe("the CI workflow cannot be sidestepped from outside the CI role's files
     expect(installs).toHaveLength(1);
     expect(installs[0]).toContain("--ignore-scripts");
     // Only a named dependency may be built; a bare `pnpm rebuild` would build them all.
-    for (const line of before.filter((l) => /\bpnpm rebuild\b/.test(l))) {
-      expect(line).toMatch(/pnpm rebuild (--recursive )?@[\w.-]+\/[\w.-]+$/);
+    const rebuilds = before.filter((l) => /\bpnpm\b.*\brebuild\b/.test(l));
+    expect(rebuilds).toHaveLength(1);
+    for (const line of rebuilds) {
+      expect(line).toMatch(
+        /pnpm --config\.ignore-pnpmfile=true rebuild (--recursive )?@[\w.-]+\/[\w.-]+$/,
+      );
+    }
+  });
+
+  it("loads no pnpm hook file in any workflow that runs pnpm", () => {
+    const workflows = readdirSync(`${repoRoot}/.github/workflows`).filter((f) =>
+      /\.ya?ml$/.test(f),
+    );
+    const runningPnpm = workflows.filter((file) =>
+      read(`.github/workflows/${file}`)
+        .split("\n")
+        .some((line) => !/^\s*#/.test(line) && /\bpnpm\b/.test(line)),
+    );
+    expect(runningPnpm).toContain("ci.yml");
+    for (const file of runningPnpm) {
+      const workflow = read(`.github/workflows/${file}`);
+      // Set once for the whole workflow, so that no job or step can go without it.
+      expect(workflow, file).toMatch(
+        /^env:\n(?: {2}.*\n)* {2}pnpm_config_ignore_pnpmfile: "true"\n/m,
+      );
+      expect(
+        workflow.match(/pnpm_config_ignore_pnpmfile/g),
+        `${file}: set once, not overridden`,
+      ).toHaveLength(1);
+      const code = workflow
+        .split("\n")
+        .filter((line) => !/^\s*#/.test(line))
+        .join("\n");
+      expect(code, `${file}: no step may name a hook file`).not.toMatch(
+        /--pnpmfile|(?<![\w-])pnpmfile[=:]/,
+      );
+      // The flags on top, since the command line outranks configuration.
+      const commands = code.split("\n").filter((line) => /\bpnpm\b/.test(line));
+      const installs = commands.filter((line) => /\binstall\b/.test(line));
+      const rebuilds = commands.filter((line) => /\brebuild\b/.test(line));
+      expect(installs.length, file).toBeGreaterThan(0);
+      for (const line of installs) {
+        expect(line, file).toMatch(/\bpnpm install\b.* --ignore-pnpmfile\b/);
+      }
+      for (const line of rebuilds) {
+        expect(line, file).toMatch(/\bpnpm --config\.ignore-pnpmfile=true rebuild\b/);
+      }
     }
   });
 

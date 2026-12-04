@@ -11,6 +11,18 @@ on:
 permissions:
   contents: read
 
+# pnpm loads a hook file (.pnpmfile.cjs, or the path the `pnpmfile` setting names) on install,
+# rebuild, run and exec, and runs its code before it compares the lock; --ignore-scripts does not
+# stop it. Neither the file nor pnpm-workspace.yaml is the CI role's, and network-isolation
+# installs and rebuilds before its egress block, with the runner's sudo. So no pnpm command
+# here loads one: this variable reaches every pnpm command, a later step's too, and every
+# install and rebuild carries the flag as well (`pnpm rebuild` takes it only as
+# --config.ignore-pnpmfile=true), since the command line outranks configuration. A lock
+# produced with a hook file records its checksum and then fails to install here, without
+# running it. tools/ci-wiring.test.ts asserts the variable and the flags.
+env:
+  pnpm_config_ignore_pnpmfile: "true"
+
 # Every checkout leaves the token off the disk (persist-credentials: false): no step after it
 # needs git's credentials, and a dependency's install script or a test could read them there.
 # tools/ci-wiring.test.ts asserts it.
@@ -26,7 +38,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --ignore-pnpmfile
 
       # Every check is called directly, never through a package.json script: package.json is
       # not owned by the CI role (.github/CODEOWNERS), so a script there could be emptied and
@@ -79,7 +91,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --ignore-pnpmfile
 
       - name: Start local Synapse test homeserver
         run: |
@@ -115,7 +127,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --ignore-pnpmfile
 
       - name: Start local Greenmail test SMTP/IMAP server
         run: |
@@ -157,10 +169,12 @@ jobs:
 
       # Everything that legitimately needs the network happens before the block goes up.
       # Without lifecycle scripts: a package.json's preinstall, postinstall or prepare is a
-      # developer's and would run here with the runner's sudo. The one native module the
-      # suite needs is built by name, in the workspace package that depends on it (--recursive).
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm rebuild --recursive @matrix-org/matrix-sdk-crypto-nodejs
+      # developer's and would run here with the runner's sudo. Without a pnpm hook file, for the
+      # same reason: .pnpmfile.cjs is a developer's too, and install and rebuild would run it
+      # (the workflow's env says why the flags come on top). The one native module the suite
+      # needs is built by name, in the workspace package that depends on it (--recursive).
+      - run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+      - run: pnpm --config.ignore-pnpmfile=true rebuild --recursive @matrix-org/matrix-sdk-crypto-nodejs
 
       - name: Start local Synapse test homeserver
         run: |
