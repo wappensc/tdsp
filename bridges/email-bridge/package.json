@@ -15,7 +15,7 @@
     "@tdsp/bridge-log": "workspace:*",
     "@tdsp/loopback": "workspace:*",
     "@tdsp/messenger-port": "workspace:*",
-    "imapflow": "^1.0.191",
+    "imapflow": "^2.12.2",
     "mailparser": "^3.7.4",
     "nodemailer": "^7.0.9"
   },
