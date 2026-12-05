@@ -25,6 +25,12 @@
       "license": "MPL-2.0",
       "scope": "development",
       "reason": "CSS tooling pulled in by Vite through Vitest, with its platform build; runs only while testing and is never distributed. MPL-2.0 is file-level copyleft and places no obligation on code that merely uses it."
+    },
+    {
+      "package": "graceful-fs",
+      "license": "BlueOak-1.0.0",
+      "scope": "development",
+      "reason": "Pulled in by dependency-cruiser through enhanced-resolve; runs only while developing and testing and is never distributed. BlueOak-1.0.0 is permissive (notice and patent grant, no copyleft). Approved by the owner on 2026-12-05 (#171)."
     }
   ]
 }

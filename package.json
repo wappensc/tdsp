@@ -55,7 +55,7 @@
     "@biomejs/biome": "^2.6.8",
     "@types/node": "^26.6.6",
     "@types/qrcode": "^1.5.6",
-    "dependency-cruiser": "^18.2.0",
+    "dependency-cruiser": "^18.8.0",
     "qrcode": "^1.5.4",
     "typescript": "^6.0.3",
     "vitest": "^5.1.1"
