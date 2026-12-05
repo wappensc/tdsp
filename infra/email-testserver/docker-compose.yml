@@ -6,12 +6,12 @@
 # SMTP AUTH/IMAP LOGIN, unlike Mailhog, which has no real auth/mailbox model
 # at all.
 #
-# Pinned by digest, not `:latest` — reproducible across machines and CI.
-# Greenmail publishes no numbered-release tag, only `:latest`, so the digest
-# is the only pinnable form.
+# Pinned by its release tag and that tag's digest, not `:latest`: reproducible across
+# machines and CI, and a tag that is moved to other code does not change what runs. The tag
+# is what Dependabot reads to propose the next release (.github/dependabot.yml).
 services:
   greenmail:
-    image: greenmail/standalone@sha256:1ef95a966418cd09b7ea91d504d8c0826bbe7a2f6e679a75c601a831587c1626
+    image: greenmail/standalone:2.1.14@sha256:1ef95a966418cd09b7ea91d504d8c0826bbe7a2f6e679a75c601a831587c1626
     container_name: tdsp-email-testserver
     restart: unless-stopped
     # On 127.0.0.1 only: without a host address Docker listens on every interface of the host,
