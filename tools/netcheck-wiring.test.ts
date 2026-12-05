@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -36,6 +36,23 @@ describe("the network-egress checks are actually wired in", () => {
 
   it("runs netcheck in the blocking CI job, which does not call the ci script", () => {
     expect(ciJob()).toContain("node --experimental-strip-types tools/netcheck-cli.ts");
+  });
+
+  /**
+   * dependency-cruiser without a TypeScript compiler it supports cruises 0 modules and passes
+   * (#178); tools/depcruise-check.ts fails then. Called bare, from either place, it would not.
+   */
+  it("runs depcruise through tools/depcruise-check.ts, from the ci script and in the blocking job", () => {
+    const scripts = JSON.parse(read("package.json")).scripts as Record<string, string>;
+    expect(scripts.depcruise).toBe("node --experimental-strip-types tools/depcruise-check-cli.ts");
+    expect(scripts.ci).toContain("pnpm run depcruise");
+    expect(ciJob()).toContain("node --experimental-strip-types tools/depcruise-check-cli.ts");
+    const workflows = readdirSync(`${repoRoot}/.github/workflows`).map((file) =>
+      read(`.github/workflows/${file}`),
+    );
+    for (const text of [...workflows, ...Object.values(scripts)]) {
+      expect(text).not.toMatch(/\b(?:depcruise|dependency-cruise|dependency-cruiser) packages\b/);
+    }
   });
 
   it("keeps the blocking CI job blocking", () => {
