@@ -83,8 +83,7 @@ Greenmail (Apache-2.0) run as containers for testing and are never part of a bri
 | @matrix-org/matrix-sdk-crypto-nodejs | 0.7.0 | Apache-2.0 | https://github.com/matrix-org/matrix-rust-sdk-crypto-nodejs |
 | @pinojs/redact | 0.4.0 | MIT | https://github.com/pinojs/redact |
 | @selderee/plugin-htmlparser2 | 0.12.0 | MIT | https://github.com/mxxii/selderee |
-| @zone-eu/mailsplit | 5.4.16 | (MIT OR EUPL-1.1+) | https://github.com/zone-eu/mailsplit |
-| @zone-eu/mailsplit | 5.4.17 | (MIT OR EUPL-1.1+) | https://github.com/zone-eu/mailsplit |
+| @zone-eu/mailsplit | 5.4.31 | (MIT OR EUPL-1.1+) | https://github.com/zone-eu/mailsplit |
 | agent-base | 7.1.4 | MIT | https://github.com/TooTallNate/proxy-agents |
 | atomic-sleep | 1.0.0 | MIT | https://github.com/davidmarkclements/atomic-sleep |
 | debug | 4.4.3 | MIT | https://github.com/debug-js/debug |
@@ -93,8 +92,7 @@ Greenmail (Apache-2.0) run as containers for testing and are never part of a bri
 | domelementtype | 2.3.0 | BSD-2-Clause | https://github.com/fb55/domelementtype |
 | domhandler | 5.0.3 | BSD-2-Clause | https://github.com/fb55/domhandler |
 | domutils | 3.2.2 | BSD-2-Clause | https://github.com/fb55/domutils |
-| encoding-japanese | 2.3.0 | MIT | https://github.com/polygonplanet/encoding.js |
-| encoding-japanese | 2.4.0 | MIT | https://github.com/polygonplanet/encoding.js |
+| encoding-japanese | 2.5.0 | MIT | https://github.com/polygonplanet/encoding.js |
 | entities | 4.5.0 | BSD-2-Clause | https://github.com/fb55/entities |
 | entities | 7.0.1 | BSD-2-Clause | https://github.com/fb55/entities |
 | he | 1.2.0 | MIT | https://github.com/mathiasbynens/he |
@@ -102,21 +100,19 @@ Greenmail (Apache-2.0) run as containers for testing and are never part of a bri
 | htmlparser2 | 10.1.0 | MIT | https://github.com/fb55/htmlparser2 |
 | https-proxy-agent | 7.0.6 | MIT | https://github.com/TooTallNate/proxy-agents |
 | iconv-lite | 0.7.3 | MIT | https://github.com/pillarjs/iconv-lite |
-| imapflow | 1.7.8 | MIT | https://github.com/postalsys/imapflow |
+| imapflow | 2.12.2 | MIT | https://github.com/postalsys/imapflow |
 | ip-address | 10.7.2 | MIT | https://github.com/beaugunderson/ip-address |
 | isomorphic.js | 0.2.5 | MIT | https://github.com/dmonad/isomorphic.js |
 | leac | 0.7.0 | MIT | https://github.com/mxxii/leac |
 | lib0 | 0.2.117 | MIT | https://github.com/dmonad/lib0 |
-| libbase64 | 1.3.0 | MIT | https://github.com/nodemailer/libbase64 |
-| libmime | 5.4.3 | MIT | https://github.com/nodemailer/libmime |
-| libmime | 5.4.4 | MIT | https://github.com/nodemailer/libmime |
-| libqp | 2.1.1 | MIT | https://github.com/nodemailer/libqp |
-| linkify-it | 5.0.2 | MIT | https://github.com/markdown-it/linkify-it |
-| mailparser | 3.9.28 | MIT | https://github.com/nodemailer/mailparser |
+| libbase64 | 1.4.1 | MIT | https://github.com/nodemailer/libbase64 |
+| libmime | 5.6.5 | MIT | https://github.com/nodemailer/libmime |
+| libqp | 3.0.2 | MIT | https://github.com/nodemailer/libqp |
+| linkify-it | 6.1.0 | MIT | https://github.com/markdown-it/linkify-it |
+| mailparser | 3.15.0 | MIT | https://github.com/nodemailer/mailparser |
 | ms | 2.1.3 | MIT | https://github.com/vercel/ms |
 | node-downloader-helper | 2.1.11 | MIT | https://github.com/hgouveia/node-downloader-helper |
-| nodemailer | 10.0.10 | MIT-0 | https://github.com/nodemailer/nodemailer |
-| nodemailer | 7.0.13 | MIT-0 | https://github.com/nodemailer/nodemailer |
+| nodemailer | 10.6.1 | MIT-0 | https://github.com/nodemailer/nodemailer |
 | on-exit-leak-free | 2.1.2 | MIT | https://github.com/mcollina/on-exit-or-gc |
 | parseley | 0.13.1 | MIT | https://github.com/mxxii/parseley |
 | peberminta | 0.10.0 | MIT | https://github.com/mxxii/peberminta |
@@ -132,12 +128,12 @@ Greenmail (Apache-2.0) run as containers for testing and are never part of a bri
 | safer-buffer | 2.1.2 | MIT | https://github.com/ChALkeR/safer-buffer |
 | selderee | 0.12.0 | MIT | https://github.com/mxxii/selderee |
 | smart-buffer | 4.2.0 | MIT | https://github.com/JoshGlazebrook/smart-buffer |
-| socks | 2.8.9 | MIT | https://github.com/JoshGlazebrook/socks |
+| socks | 2.8.11 | MIT | https://github.com/JoshGlazebrook/socks |
 | sonic-boom | 4.2.1 | MIT | https://github.com/pinojs/sonic-boom |
 | split2 | 4.2.0 | ISC | https://github.com/mcollina/split2 |
 | thread-stream | 4.2.0 | MIT | https://github.com/mcollina/thread-stream |
 | tlds | 1.261.0 | MIT | https://github.com/stephenmathieson/node-tlds |
-| uc.micro | 2.1.0 | MIT | https://github.com/markdown-it/uc.micro |
+| uc.micro | 3.0.0 | MIT | https://github.com/markdown-it/uc.micro |
 | yjs | 13.6.33 | MIT | https://github.com/yjs/yjs |
 
 <!-- GENERATED:PACKAGES:END -->

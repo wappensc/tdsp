@@ -109,7 +109,7 @@ describe.skipIf(!available)("createNodemailerSender/createImapReceiver", () => {
           { header: { "x-tdsp-document": documentId } },
           { uid: true },
         );
-        const uid = uids === false ? undefined : uids[0];
+        const uid = uids ? uids[0] : undefined;
         const found = await client.fetchOne(String(uid), { size: true }, { uid: true });
         size = found ? (found.size ?? 0) : 0;
       } finally {
