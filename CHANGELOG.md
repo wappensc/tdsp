@@ -12,6 +12,14 @@ options of the packages, to what the bridges offer, and to behaviour an applicat
 notice. Not listed: refactorings, tests and CI changes that change none of that. Numbers in
 parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wappensc/tdsp).
 
+## Unreleased
+
+### Changed
+
+- The email bridge uses nodemailer 10.6.1, imapflow 2.12.2 and mailparser 3.15.0 (#175).
+  A poll whose IMAP search loses the connection now fails, as a poll whose connection
+  cannot be opened already did, instead of reading no mail for that poll.
+
 ## v2.0.1 — 2026-12-05 · implements TDSP 2.0
 
 `checkPolicy` in `tools/netcheck.ts` now requires a `packages` list in `network-policy.json`
