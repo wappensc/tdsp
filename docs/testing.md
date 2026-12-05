@@ -277,7 +277,7 @@ once and then kept.
 
 **On each of the two machines, once:**
 
-1. A checkout of this repository, Node.js 22.6 or later and pnpm; `pnpm install`; and
+1. A checkout of this repository, Node.js 22.12 or later and pnpm; `pnpm install`; and
    `TDSP_ROOT` set to that checkout (each machine has its own path).
 2. `signal-cli` for Signal, `gpg` for email.
 3. Signal: start the bridge as in step 2 of the Signal section, on port 8787. Email: put

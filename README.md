@@ -3,7 +3,7 @@
 [![CI](https://github.com/wappensc/tdsp/actions/workflows/ci.yml/badge.svg)](https://github.com/wappensc/tdsp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Spec: TDSP 2.0](https://img.shields.io/badge/spec-TDSP%202.0-informational)](SPECIFICATION.md)
-[![Node.js ≥ 22.6](https://img.shields.io/badge/node-%E2%89%A5%2022.6-brightgreen)](package.json)
+[![Node.js ≥ 22.12](https://img.shields.io/badge/node-%E2%89%A5%2022.12-brightgreen)](package.json)
 [![TypeScript: strict](https://img.shields.io/badge/TypeScript-strict-3178c6)](tsconfig.base.json)
 [![Messengers: Signal · Matrix · Email](https://img.shields.io/badge/messengers-Signal%20%C2%B7%20Matrix%20%C2%B7%20Email-8a2be2)](bindings/bridges.md#13-messenger-bindings)
 
@@ -86,7 +86,7 @@ fault injection (`packages/messenger-mock`) stands in for a messenger in tests.
 
 ## Getting started
 
-Requirements: Node.js 22.6 or later and pnpm 11 (`corepack enable` picks the pinned
+Requirements: Node.js 22.12 or later and pnpm 11 (`corepack enable` picks the pinned
 version). Docker, for the local test servers; optionally `gpg` and `signal-cli`.
 
 ```sh
