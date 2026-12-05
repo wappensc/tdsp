@@ -168,7 +168,7 @@ describe("signal-bridge HTTP API", () => {
     tempDir = mkdtempSync(join(tmpdir(), "signal-bridge-server-test-"));
     bindStorePath = join(tempDir, "tdsp-channels.json");
     server = createServer({ auth, groups, writer, sync, bindStorePath });
-    await new Promise<void>((resolve) => server.listen(0, resolve));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
     baseUrl = `http://127.0.0.1:${port}`;
   });
@@ -195,7 +195,7 @@ describe("signal-bridge HTTP API", () => {
     expect(await instanceAt(baseUrl)).toBe(first);
     // A start keeps nothing of the window, which this bridge holds only in memory.
     const restarted = createServer({ auth, groups, writer, sync, bindStorePath });
-    await new Promise<void>((resolve) => restarted.listen(0, resolve));
+    await new Promise<void>((resolve) => restarted.listen(0, "127.0.0.1", resolve));
     try {
       const { port } = restarted.address() as AddressInfo;
       expect(await instanceAt(`http://127.0.0.1:${port}`)).not.toBe(first);

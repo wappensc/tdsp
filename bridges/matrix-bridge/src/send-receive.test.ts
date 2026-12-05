@@ -97,8 +97,8 @@ describe.skipIf(!available)(
         ...bobDeps,
       });
       await Promise.all([
-        new Promise<void>((resolve) => aliceServer.listen(0, resolve)),
-        new Promise<void>((resolve) => bobServer.listen(0, resolve)),
+        new Promise<void>((resolve) => aliceServer.listen(0, "127.0.0.1", resolve)),
+        new Promise<void>((resolve) => bobServer.listen(0, "127.0.0.1", resolve)),
       ]);
       aliceUrl = `http://127.0.0.1:${(aliceServer.address() as AddressInfo).port}`;
       bobUrl = `http://127.0.0.1:${(bobServer.address() as AddressInfo).port}`;

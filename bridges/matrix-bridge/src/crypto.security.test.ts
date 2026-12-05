@@ -133,7 +133,7 @@ describe.skipIf(!available)(
         bindStorePath: aliceBindStorePath,
         ...aliceDeps,
       });
-      await new Promise<void>((resolve) => aliceServer.listen(0, resolve));
+      await new Promise<void>((resolve) => aliceServer.listen(0, "127.0.0.1", resolve));
       aliceUrl = `http://127.0.0.1:${(aliceServer.address() as AddressInfo).port}`;
 
       const bindResponse = await fetch(`${aliceUrl}/channels/${documentId}/bind`, {
