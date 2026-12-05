@@ -15,15 +15,15 @@
     "@tdsp/bridge-log": "workspace:*",
     "@tdsp/loopback": "workspace:*",
     "@tdsp/messenger-port": "workspace:*",
-    "imapflow": "^1.0.191",
-    "mailparser": "^3.7.4",
-    "nodemailer": "^7.0.9"
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.0",
+    "nodemailer": "^10.6.1"
   },
   "devDependencies": {
     "@tdsp/document-protocol": "workspace:*",
     "@tdsp/messenger-email": "workspace:*",
     "@tdsp/reconciliation": "workspace:*",
-    "@types/mailparser": "^3.4.6",
+    "@types/mailparser": "^3.9.0",
     "@types/nodemailer": "^7.0.4"
   }
 }
