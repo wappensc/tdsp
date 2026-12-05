@@ -192,6 +192,58 @@ describe("the CI workflow cannot be sidestepped from outside the CI role's files
     );
   });
 
+  it.each(["github-actions", "npm", "docker-compose"])(
+    "has Dependabot propose new versions for %s, 14 days late, to the developer",
+    (ecosystem) => {
+      const entry = dependabotEntries().get(ecosystem);
+      expect(entry, ecosystem).toBeDefined();
+      expect(entry, "a compromised release is usually withdrawn within days").toMatch(
+        /\n\s+cooldown:\n\s+default-days: 14\n/,
+      );
+      expect(entry, "the developer takes over its pull requests").toMatch(
+        /\n\s+assignees:\n\s+- wappensc-developer\n/,
+      );
+    },
+  );
+
+  it("reads the npm packages of the whole workspace, the development tools in one pull request", () => {
+    const entry = dependabotEntries().get("npm") ?? "";
+    expect(entry).toMatch(/\n\s+directory: \/\n/);
+    expect(entry).toMatch(/\n\s+dependency-type: development\n/);
+    expect(entry, "a distributed package gets a pull request of its own").not.toMatch(
+      /dependency-type: production/,
+    );
+  });
+
+  it("reads every test server's compose file, and each names its image by a tag", () => {
+    const entry = dependabotEntries().get("docker-compose") ?? "";
+    const servers = readdirSync(`${repoRoot}/infra`).filter((name) =>
+      readdirSync(`${repoRoot}/infra/${name}`).includes("docker-compose.yml"),
+    );
+    expect(servers.length).toBeGreaterThan(1);
+    for (const server of servers) {
+      expect(entry, server).toContain(`\n      - /infra/${server}\n`);
+      const images = [
+        ...read(`infra/${server}/docker-compose.yml`).matchAll(/^\s+image: (\S+)\s*$/gm),
+      ].map((match) => match[1] ?? "");
+      expect(images.length, server).toBe(1);
+      for (const image of images) {
+        expect(image, `${server}: Dependabot reads the tag`).toMatch(
+          /^[\w./-]+:[\w.-]+(@sha256:[0-9a-f]{64})?$/,
+        );
+        const name = image.split(":")[0] ?? image;
+        for (const file of readdirSync(`${repoRoot}/infra/${server}`).filter((f) =>
+          f.endsWith(".ts"),
+        )) {
+          expect(
+            read(`infra/${server}/${file}`),
+            `${server}/${file} names the image, which an update of the compose file misses`,
+          ).not.toContain(name);
+        }
+      }
+    }
+  });
+
   it("makes no job advisory", () => {
     expect(read(".github/workflows/ci.yml")).not.toContain("continue-on-error");
   });
@@ -290,6 +342,18 @@ function owners(path: string): string[] {
     if (regex.test(path)) found = names;
   }
   return found;
+}
+
+/** Each entry of .github/dependabot.yml's `updates`, as its text, by its package ecosystem. */
+function dependabotEntries(): Map<string, string> {
+  const entries = new Map<string, string>();
+  for (const part of read(".github/dependabot.yml")
+    .split(/\n(?= {2}- package-ecosystem: )/)
+    .slice(1)) {
+    const ecosystem = /^ {2}- package-ecosystem: (\S+)/.exec(part)?.[1];
+    if (ecosystem !== undefined) entries.set(ecosystem, `${part}\n`);
+  }
+  return entries;
 }
 
 /** One job's block, from its key up to the next top-level job key. */

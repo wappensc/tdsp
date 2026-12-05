@@ -106,16 +106,30 @@ draft's files, since no engine reads an earlier marker.
 
 ### A Dependabot pull request
 
-Dependabot proposes new versions of the workflows' actions, all of them in one pull request
-(`.github/dependabot.yml`), and assigns it to a developer. It touches `.github/`, so it waits
-for `@wappensc/ci` like any change to the checks. The developer it is assigned to:
+Dependabot (`.github/dependabot.yml`) proposes new versions, each at least 14 days after its
+release, and assigns the pull request to a developer:
+
+- the workflows' **actions**, all of them in one pull request;
+- the **npm packages** of the workspace: the development tools in one pull request, each
+  package the bridges distribute in one of its own;
+- the **images of the local test servers**, `infra/matrix-testserver/` and
+  `infra/email-testserver/`, one pull request for each.
+
+Each of them touches a file the CI role owns (`.github/`, `pnpm-lock.yaml`, `infra/`), so it
+waits for `@wappensc/ci`. The developer it is assigned to:
 
 1. reads the release notes of every version each update in it skips, and writes what changed
    into a comment on the pull request: breaking changes, and defaults that are now different —
-   in particular how the action handles the token and credentials, what it caches, and what
-   it downloads or runs;
-2. makes the adjustments the workflows need, in the same pull request;
-3. recommends merging, adjusting or closing it, and mentions `@wappensc/ci` in that comment.
+   for an action in particular how it handles the token and credentials, what it caches, and
+   what it downloads or runs; for an npm package whether it now opens a connection, runs a
+   script at install or downloads a binary, and its license; for an image what the server now
+   does differently with the configuration the tests generate;
+2. makes the adjustments the update needs, in the same pull request: for a distributed npm
+   package `third-party-licenses.json` and `pnpm run licenses:generate`, without which
+   `licenses:check` fails;
+3. runs the tests the update reaches beyond `pnpm run ci`, and says which: the L2 tests for
+   the Matrix crypto library, a mail library or a test server's image (docs/testing.md);
+4. recommends merging, adjusting or closing it, and mentions `@wappensc/ci` in that comment.
 
 The mention is the CI role's signal that the assessment is done. The CI role checks the
 security-relevant points itself, then approves or rejects.
