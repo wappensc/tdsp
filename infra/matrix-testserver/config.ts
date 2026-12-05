@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -12,8 +13,12 @@ import { fileURLToPath } from "node:url";
  * valid, not reachable, for a client-only, non-federating deployment.
  */
 
-/** Pinned, not `:latest` — reproducible across machines and CI. */
-export const SYNAPSE_IMAGE = "matrixdotorg/synapse:v1.159.0";
+/**
+ * The image `docker-compose.yml` runs, pinned there to a release, not `:latest`. Read from
+ * that file so that `generate-config.ts` and `docker-fs.ts` run the same image as the server,
+ * whoever changes the pin (Dependabot proposes new releases in that file only).
+ */
+export const SYNAPSE_IMAGE = composeImage();
 
 export const SERVER_NAME = "tdsp.test";
 
@@ -40,3 +45,17 @@ export const TEST_ACCOUNTS_PATH = `${CREDENTIALS_DIR}test-accounts.json`;
  */
 export const TEST_ACCOUNTS = ["alice", "bob"] as const;
 export const TEST_ACCOUNT_PASSWORD = "tdsp-test-account-password";
+
+/** The one `image:` of `docker-compose.yml`; throws when there is not exactly one. */
+function composeImage(): string {
+  const compose = readFileSync(
+    fileURLToPath(new URL("docker-compose.yml", import.meta.url)),
+    "utf8",
+  );
+  const images = [...compose.matchAll(/^\s+image: (\S+)\s*$/gm)].map((match) => match[1]);
+  const [image] = images;
+  if (images.length !== 1 || image === undefined) {
+    throw new Error(`docker-compose.yml names ${images.length} images; config.ts expects one`);
+  }
+  return image;
+}

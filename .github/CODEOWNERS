@@ -26,6 +26,12 @@
 .npmrc                                       @wappensc/ci
 /.pnpmfile.*                                 @wappensc/ci
 
+# The resolved dependencies: which version of each package is installed. The network-isolation
+# job builds a native module from it before its egress block goes up, with the runner's sudo;
+# network-policy.json and license-policy.json name packages, not versions, so a new version
+# is read again before it lands.
+/pnpm-lock.yaml                              @wappensc/ci
+
 # The local test servers the CI jobs start, called directly from the workflow: they run
 # before the network-isolation job's egress block goes up, with the runner's sudo.
 /infra/matrix-testserver/                    @wappensc/ci

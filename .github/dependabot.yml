@@ -1,6 +1,7 @@
 # The workflows' actions are pinned to commit SHAs (a tag can be moved to other code;
 # tools/ci-wiring.test.ts asserts the pins). Dependabot proposes new versions in a pull
 # request, which touches .github/ and therefore waits for @wappensc/ci (.github/CODEOWNERS).
+# The npm packages and the test servers' images follow further down.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -22,5 +23,43 @@ updates:
       prefix: ci
     # Assigned to the developer, who assesses each update before @wappensc/ci reviews it
     # (CONTRIBUTING.md, "A Dependabot pull request").
+    assignees:
+      - wappensc-developer
+
+  # The npm packages of the whole pnpm workspace, read from its root. A pull request changes
+  # pnpm-lock.yaml and therefore waits for @wappensc/ci as well (.github/CODEOWNERS).
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    # The development tools in one pull request, for the same reason as the actions. A package
+    # the bridges distribute gets a pull request of its own: each has its own license, its own
+    # entry in network-policy.json and, for the Matrix crypto library, a native build to read.
+    groups:
+      development:
+        dependency-type: development
+        patterns:
+          - "*"
+    commit-message:
+      prefix: chore
+      include: scope
+    assignees:
+      - wappensc-developer
+
+  # The images of the local test servers the CI jobs start. Their pull requests touch infra/
+  # and wait for @wappensc/ci. Each file names its image by tag, the email server's with the
+  # tag's digest beside it.
+  - package-ecosystem: docker-compose
+    directories:
+      - /infra/matrix-testserver
+      - /infra/email-testserver
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: test(infra)
     assignees:
       - wappensc-developer
