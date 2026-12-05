@@ -1,6 +1,6 @@
 ---
 title: "Network-egress policy"
-summary: "Which network connections the reference implementation may open — loopback only for packages, tools and test infrastructure, one configured messenger endpoint for a bridge — the double opt-out that allows one, the list of npm packages the code may import, and the checks that enforce it."
+summary: "Which network connections the reference implementation may open — loopback only for packages, tools and test infrastructure, one configured messenger endpoint for a bridge — the double opt-out that allows one, the list of npm packages the code may import, the checks that enforce it, and what to check again when pnpm is updated."
 read_when:
   - "Adding or changing code that opens a network connection"
   - "netcheck, depcruise, the Vitest network guard or the network-isolation job fails"
@@ -121,7 +121,7 @@ What this section says of pnpm was tried with the version CI runs, which the wor
 (#156): every `pnpm/action-setup` step pins it, the root package.json's `packageManager` has to
 name the same one or the action refuses to run, and `pnpm_config_pm_on_fail=error` makes pnpm
 stop rather than switch to another version that `devEngines.packageManager` names. A pnpm
-update therefore needs the CI role, and this section is checked against the new version then.
+update therefore needs the CI role, and goes through "Updating pnpm" below.
 
 The file is the CI role's, so a new dependency of first-party code needs the CI role once.
 An entry names a package, not a version: an update of a `network-free` package does not reach
@@ -243,3 +243,43 @@ reaches first: its own requires of Node's network modules and the packages it de
 
 A pull request that touches `network-policy.json` should get a reviewer's explicit
 attention; the file is the whole promise in one place.
+
+## Updating pnpm
+
+The pnpm version CI runs is named twice: by the `version:` of every `pnpm/action-setup` step
+in `.github/workflows/ci.yml`, and by the root package.json's `packageManager` (#156). Much of
+what this document and the workflow rely on was tried with that version only, so an update is
+a pull request the CI role reviews, and it checks the points below again against the new
+version, each with a throwaway probe in a scratch workspace whose `packageManager` names it.
+The result for pnpm 11.22.0 is in brackets.
+
+1. Change together: `packageManager`, the `version:` of every `pnpm/action-setup` step, and
+   each text that names the old version (this document, the comments in `tools/netcheck.ts`,
+   docs/versioning.md, "Depending on a release").
+2. `pnpm_config_pm_on_fail=error` makes pnpm stop instead of switching to the version that
+   `packageManager` or `devEngines.packageManager` names [it does; the variable outranks
+   `pmOnFail` in `pnpm-workspace.yaml`, and package.json's `pnpm.pmOnFail` is not read].
+   `manage-package-manager-versions=false` is no substitute [it does not stop a switch to the
+   version `devEngines.packageManager` names].
+3. The switch of `pnpm/action-setup` itself, `pnpm self-update` in its `dest` directory, still
+   runs under that variable [it does].
+4. Which commands load a hook file [install, rebuild, run and exec, a `globalPnpmfile`
+   included], and what keeps them from it [`pnpm_config_ignore_pnpmfile=true` for every
+   command, `--ignore-pnpmfile` on install, and `--config.ignore-pnpmfile=true` on rebuild,
+   which rejects the flag; `npm_config_ignore_pnpmfile` is not read]. The hook runs before
+   `--frozen-lockfile` compares the lock's checksum of it, so the setting, not the lock, keeps
+   it from running.
+5. What makes a dependency resolve to something other than its spec [`overrides` in
+   `pnpm-workspace.yaml` and a `readPackage` hook; the root package.json's `pnpm.overrides`
+   and `resolutions` are ignored], and whether `--frozen-lockfile` still refuses a lock that
+   does not match them [it does]. A setting the new version reads as well has to be read by
+   `collectResolutionSettings` in `tools/netcheck.ts`.
+6. The lock's `lockfileVersion` [9.0]. netcheck reads only that one and otherwise leaves no
+   package first-party, so a new format fails the check until netcheck reads it.
+7. The settings that decide what runs, and where pnpm reads them: `nodeOptions` [reaches run
+   and exec], `scriptShell` [reaches install's lifecycle scripts, not rebuild],
+   `ignorePnpmfile` [read from `pnpm-workspace.yaml`, not from `.npmrc`]. A file a new setting
+   of that kind can be read from has to become the CI role's (CONTRIBUTING.md, "Roles, and how
+   a change reaches `main`").
+8. On the update's branch, a commit whose `devEngines.packageManager` names another version
+   must make every job fail at its first `pnpm install`; the next commit reverts it.
