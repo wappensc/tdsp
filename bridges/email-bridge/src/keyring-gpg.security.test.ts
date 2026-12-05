@@ -72,8 +72,8 @@ describe.skipIf(!hasGpgBinary())("per-document keyring (real gpg)", () => {
   const creatorSet = () => alice.exportKeys([fp(ALICE), fp(BOB), fp(CAROL)]);
   const invite = () => alice.signAndEncrypt(PAYLOAD, fp(ALICE), [fp(BOB)]);
 
-  it("refuses a relative keyring path, which gpg would resolve inside the user's own home", () => {
-    expect(() => bob.withKeyring("relative.kbx").listAllKeys()).rejects.toThrow(/absolute/);
+  it("refuses a relative keyring path, which gpg would resolve inside the user's own home", async () => {
+    await expect(() => bob.withKeyring("relative.kbx").listAllKeys()).rejects.toThrow(/absolute/);
   });
 
   it("starts empty, and holds exactly what was imported — every key, listable by its exact address", async () => {
