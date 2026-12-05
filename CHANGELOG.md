@@ -12,7 +12,13 @@ options of the packages, to what the bridges offer, and to behaviour an applicat
 notice. Not listed: refactorings, tests and CI changes that change none of that. Numbers in
 parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wappensc/tdsp).
 
-## Unreleased
+## v2.0.1 — 2026-12-05 · implements TDSP 2.0
+
+`checkPolicy` in `tools/netcheck.ts` now requires a `packages` list in `network-policy.json`
+(#145): a project that calls it has to add one. `scanSource` behaves as before when it is
+called without the new options. The Matrix bridge uses `@matrix-org/matrix-sdk-crypto-nodejs`
+0.7.0, which no longer fails a key share over a member's malformed device key (#161). The
+specification, the wire, the packages' exports and persisted engine state are as in v2.0.0.
 
 ### Changed
 
