@@ -1,7 +1,12 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
-import { destinationOf, isLoopbackHost, isNetworkGuardInstalled } from "./network-guard.ts";
+import {
+  destinationOf,
+  isLoopbackHost,
+  isNetworkGuardInstalled,
+  listenTargetOf,
+} from "./network-guard.ts";
 
 /**
  * The runtime layer of the network-egress policy. The guard is installed for every test file in
@@ -182,6 +187,65 @@ describe("it refuses UDP, whatever the destination", () => {
   });
 });
 
+/**
+ * A test server listens on loopback only. Without a host, Node binds every interface: the
+ * server is reachable from the network the machine is on, and on macOS it can take a port
+ * another process holds on 127.0.0.1, whose answers a fetch to 127.0.0.1 then receives.
+ */
+describe("it refuses a listener that is not on loopback, whichever server listens", () => {
+  it("blocks a node:http server without a host", () => {
+    expect(() => createServer().listen(0)).toThrow(/Blocked a listener on every interface/);
+  });
+
+  it("blocks a node:http server whose callback stands where the host would", () => {
+    expect(() => createServer().listen(0, () => undefined)).toThrow(/Blocked a listener/);
+  });
+
+  it("blocks listen() with no argument at all, which takes a random port everywhere", () => {
+    expect(() => createServer().listen()).toThrow(/Blocked a listener/);
+  });
+
+  it("blocks the any-addresses of both families", () => {
+    expect(() => createServer().listen(0, "0.0.0.0")).toThrow(/Blocked a listener on 0\.0\.0\.0/);
+    expect(() => createServer().listen(0, "::")).toThrow(/Blocked a listener on ::/);
+  });
+
+  it("blocks an address that is not loopback", () => {
+    expect(() => createServer().listen(0, "192.0.2.1")).toThrow(
+      /Blocked a listener on 192\.0\.2\.1/,
+    );
+  });
+
+  it("blocks a node:net server, with an options object", async () => {
+    const net = (await import("node:net")).default;
+    expect(() => net.createServer().listen({ port: 0 })).toThrow(/Blocked a listener/);
+  });
+
+  it("blocks a node:net server bound by an ESM named import", async () => {
+    const { createServer: createNetServer } = await import("node:net");
+    expect(() => createNetServer().listen(0)).toThrow(/Blocked a listener/);
+  });
+
+  it("blocks a node:tls server, which builds on net.Server", async () => {
+    const { createServer: createTlsServer } = await import("node:tls");
+    expect(() => createTlsServer().listen(0)).toThrow(/Blocked a listener/);
+  });
+
+  it("blocks a node:https server", async () => {
+    const { createServer: createHttpsServer } = await import("node:https");
+    expect(() => createHttpsServer().listen(0)).toThrow(/Blocked a listener/);
+  });
+
+  it("blocks a node:http2 server", async () => {
+    const { createServer: createHttp2Server } = await import("node:http2");
+    expect(() => createHttp2Server().listen(0)).toThrow(/Blocked a listener/);
+  });
+
+  it("blocks an inherited file descriptor, whose address it cannot read", () => {
+    expect(() => createServer().listen({ fd: 99 })).toThrow(/Blocked a listener on an inherited/);
+  });
+});
+
 describe("it lets real loopback work, or the whole suite would fail", () => {
   it("allows a genuine loopback round trip", async () => {
     const server = createServer((_request, response) => response.end("ok"));
@@ -209,6 +273,38 @@ describe("it lets real loopback work, or the whole suite would fail", () => {
     const socket = dgram.createSocket("udp4");
     await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", resolve));
     await new Promise<void>((resolve) => socket.close(resolve));
+  });
+
+  it("allows a listener on 127.0.0.1, in both spellings", async () => {
+    for (const listen of [
+      (server: ReturnType<typeof createServer>, resolve: () => void) =>
+        server.listen(0, "127.0.0.1", resolve),
+      (server: ReturnType<typeof createServer>, resolve: () => void) =>
+        server.listen({ port: 0, host: "127.0.0.1" }, resolve),
+    ]) {
+      const server = createServer();
+      await new Promise<void>((resolve) => listen(server, resolve));
+      expect((server.address() as AddressInfo).address).toBe("127.0.0.1");
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  /**
+   * bridges/signal-bridge's tests stand in for signal-cli's daemon on a Unix domain socket,
+   * which no network reaches.
+   */
+  it("allows a listener on a Unix socket path", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const directory = mkdtempSync(join(tmpdir(), "guard-"));
+    const server = createServer();
+    try {
+      await new Promise<void>((resolve) => server.listen(join(directory, "s.sock"), resolve));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("allows localhost, which resolves to ::1 first on some hosts", async () => {
@@ -258,6 +354,47 @@ describe("destinationOf covers every signature Node accepts", () => {
       kind: "unix",
       target: "/tmp/bridge.sock",
     });
+  });
+});
+
+describe("listenTargetOf covers every signature Node accepts", () => {
+  it("reads the ([port[, host]][, callback]) form, a numeric string as a port", () => {
+    expect(listenTargetOf([0, "127.0.0.1", 511, () => undefined])).toEqual({
+      kind: "tcp",
+      host: "127.0.0.1",
+      port: 0,
+    });
+    expect(listenTargetOf(["8080", "::1"])).toEqual({ kind: "tcp", host: "::1", port: 8080 });
+  });
+
+  it("has no host when none is given, which Node binds to every interface", () => {
+    expect(listenTargetOf([])).toEqual({ kind: "tcp" });
+    expect(listenTargetOf([() => undefined])).toEqual({ kind: "tcp" });
+    expect(listenTargetOf([0, () => undefined])).toEqual({ kind: "tcp", port: 0 });
+    expect(listenTargetOf([0, ""])).toEqual({ kind: "tcp", port: 0 });
+  });
+
+  it("reads an options object", () => {
+    expect(listenTargetOf([{ port: 0, host: "127.0.0.1" }])).toEqual({
+      kind: "tcp",
+      host: "127.0.0.1",
+      port: 0,
+    });
+    expect(listenTargetOf([{ port: 0 }])).toEqual({ kind: "tcp", port: 0 });
+    expect(listenTargetOf([{}])).toEqual({ kind: "tcp" });
+  });
+
+  it("recognises a Unix socket path, in both spellings", () => {
+    expect(listenTargetOf(["/tmp/s.sock"])).toEqual({ kind: "unix", path: "/tmp/s.sock" });
+    expect(listenTargetOf([{ path: "/tmp/s.sock" }])).toEqual({
+      kind: "unix",
+      path: "/tmp/s.sock",
+    });
+  });
+
+  it("takes an inherited descriptor or handle for what it is", () => {
+    expect(listenTargetOf([{ fd: 3 }])).toEqual({ kind: "handle" });
+    expect(listenTargetOf([{ handle: {} }])).toEqual({ kind: "handle" });
   });
 });
 

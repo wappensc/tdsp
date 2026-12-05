@@ -1,7 +1,7 @@
 /**
  * network-policy: loopback — Zone A (docs/network-policy.md). This module patches
  * `node:net`, `node:dns` and `node:dgram` precisely so it can *refuse* connections,
- * queries and datagrams; it opens none.
+ * listeners, queries and datagrams; it opens none.
  */
 import dgram from "node:dgram";
 import dns from "node:dns";
@@ -11,8 +11,9 @@ import net from "node:net";
 /**
  * The runtime layer of the network-egress policy (docs/network-policy.md),
  * installed into every Vitest worker via
- * `setupFiles`. Refuses any connection to a non-loopback destination,
- * loudly, at the moment it is attempted.
+ * `setupFiles`. Refuses any connection to a non-loopback destination, and
+ * any listener on an address other than loopback, loudly, at the moment
+ * it is attempted.
  *
  * **Why `node:net` and not just `fetch`.** Wrapping `fetch` alone would
  * only catch callers that use `fetch` — a third-party library reaching
@@ -30,7 +31,7 @@ import net from "node:net";
  */
 
 export interface Destination {
-  readonly kind: "unix" | "tcp" | "udp" | "dns";
+  readonly kind: "unix" | "tcp" | "udp" | "dns" | "listen";
   /** A filesystem path for a Unix socket, a host for TCP or UDP, or the name a DNS query asks for. */
   readonly target: string;
   readonly port?: number;
@@ -94,7 +95,78 @@ const BLOCKED: Record<Destination["kind"], string> = {
   tcp: "a connection to",
   udp: "a UDP datagram to",
   dns: "a DNS query for",
+  listen: "a listener on",
 };
+
+/**
+ * Where a `Server.prototype.listen` call binds, across the signatures Node accepts:
+ * `(options)`, `(path)`, `(handle)` and `([port[, host[, backlog]]][, callback])`. A TCP
+ * listen without a host has no `host`: Node then binds every interface (`::`, or `0.0.0.0`
+ * without IPv6), not loopback.
+ */
+export interface ListenTarget {
+  readonly kind: "unix" | "tcp" | "handle";
+  /** The path of a Unix domain socket or Windows pipe. */
+  readonly path?: string;
+  readonly host?: string;
+  readonly port?: number;
+}
+
+export function listenTargetOf(args: readonly unknown[]): ListenTarget {
+  const first = args[0];
+  if (typeof first === "object" && first !== null) {
+    const options = first as { path?: unknown; host?: unknown; port?: unknown };
+    if (typeof options.path === "string") {
+      return { kind: "unix", path: options.path };
+    }
+    if (!("port" in options) && !("host" in options)) {
+      // An inherited handle or file descriptor (`{ fd }`, `{ handle }`, a server's handle):
+      // bound to whatever its owner chose, which the guard cannot read.
+      return Object.keys(options).length === 0 ? { kind: "tcp" } : { kind: "handle" };
+    }
+    return {
+      kind: "tcp",
+      ...(typeof options.host === "string" && options.host.length > 0
+        ? { host: options.host }
+        : {}),
+      ...(options.port === undefined ? {} : { port: Number(options.port) }),
+    };
+  }
+  // Node takes a string that is not a number for a pipe path, a numeric one for a port.
+  if (typeof first === "string" && !(Number(first) >= 0)) {
+    return { kind: "unix", path: first };
+  }
+  const port = typeof first === "number" || typeof first === "string" ? Number(first) : undefined;
+  const host = typeof args[1] === "string" && args[1].length > 0 ? args[1] : undefined;
+  return {
+    kind: "tcp",
+    ...(host === undefined ? {} : { host }),
+    ...(port === undefined ? {} : { port }),
+  };
+}
+
+/**
+ * A test server listens on loopback (docs/network-policy.md, Zone A). Without a host it
+ * would listen on every interface: reachable from the network the machine is on, and on
+ * macOS able to take a port another process holds on 127.0.0.1, whose answers a `fetch` to
+ * 127.0.0.1 then receives. An inherited handle is refused too: nothing here listens on one,
+ * and the guard cannot tell where it is bound.
+ */
+function refuseIfNotLoopbackListener(target: ListenTarget): void {
+  if (target.kind === "unix") {
+    return;
+  }
+  if (target.kind === "handle") {
+    throw new NetworkEgressViolation({ kind: "listen", target: "an inherited handle" });
+  }
+  if (target.host === undefined || !isLoopbackHost(target.host)) {
+    throw new NetworkEgressViolation({
+      kind: "listen",
+      target: target.host ?? "every interface (no host given)",
+      ...(target.port ? { port: target.port } : {}),
+    });
+  }
+}
 
 export class NetworkEgressViolation extends Error {
   constructor(destination: Destination) {
@@ -189,6 +261,17 @@ export function installNetworkGuard(): void {
     }
     return originalFetch(input, init);
   } as typeof fetch;
+
+  // `node:http`, `node:https`, `node:tls` and `node:http2` servers inherit `listen` from
+  // `net.Server`, so this one patch covers them all; `network-guard.test.ts` asserts each.
+  const originalListen = net.Server.prototype.listen;
+  net.Server.prototype.listen = function guardedListen(
+    this: net.Server,
+    ...args: unknown[]
+  ): net.Server {
+    refuseIfNotLoopbackListener(listenTargetOf(args));
+    return (originalListen as (...a: unknown[]) => net.Server).apply(this, args);
+  } as typeof net.Server.prototype.listen;
 
   installDnsAndUdpGuard();
   // An ESM named import of a builtin (`import { connect } from "node:net"`) holds a copy
