@@ -63,6 +63,16 @@ parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wa
   now also returns `lock` (`readLockfile`, `parseLockfile`) and `resolutionSettings`
   (`collectResolutionSettings`); a lock netcheck cannot read leaves no package first-party.
 
+### Fixed
+
+- The Matrix bridge uses `@matrix-org/matrix-sdk-crypto-nodejs` 0.7.0 instead of 0.6.6
+  (#161). With 0.6.6, a member's device key that does not decode to an Ed25519 key, such as
+  one of 44 characters without padding, which Synapse accepts and serves, made the library
+  panic on the bridge's key query. The query then failed, and with it every key share for an
+  encrypted room with that member. 0.7.0 leaves that device out. Its vodozemac 0.11.2 also
+  clears key material from memory that the earlier version left behind, by its changelog. The
+  library's API is the same, and the bridge's API and configuration are unchanged.
+
 ## v2.0.0 — 2026-11-06 · implements TDSP 2.0
 
 TDSP 2.0, the next major version (#71). Frames carry `"tdsp": 2` and invitations `tdsp=2`,

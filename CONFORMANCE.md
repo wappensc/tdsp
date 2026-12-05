@@ -306,7 +306,8 @@ protocol.
   shares only with signed devices (`CollectStrategy.IdentityBasedStrategy`) while it trusts the
   account's own identity, which it does only holding the account's private master key — tried
   against a local Synapse: refused with a device signed from outside, accepted where the machine
-  made the identity itself — and the bridge keeps no such key. A device a homeserver added gets
+  made the identity itself (with 0.6.6; 0.7.0 has the same API and was not tried again, #161) —
+  and the bridge keeps no such key. A device a homeserver added gets
   the room keys: it can read, not write. The bridge's own device is signed with the account's
   recovery key (`pnpm run matrix:confirm-device`,
   [docs/matrix-device-confirmation.md](docs/matrix-device-confirmation.md)); tested against
