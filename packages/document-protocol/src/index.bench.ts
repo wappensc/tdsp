@@ -36,7 +36,10 @@ describe("time to first render (join a document with prior history)", () => {
         for (let i = 0; i < historySize; i++) {
           author.edit((fragment) => insertPlainText(fragment, getPlainText(fragment).length, "x"));
         }
-        await DocumentEngine.join(DOCUMENT_ID, "joiner", messenger, undefined, IMMEDIATE);
+        await DocumentEngine.join(DOCUMENT_ID, "joiner", messenger, undefined, {
+          ...IMMEDIATE,
+          creatorMemberId: "author",
+        });
       }).run();
     });
   }
@@ -53,7 +56,10 @@ describe("concurrent edit latency (local edit to remote sync)", () => {
         undefined,
         IMMEDIATE,
       );
-      const bob = await DocumentEngine.join(DOCUMENT_ID, "bob", messenger, undefined, IMMEDIATE);
+      const bob = await DocumentEngine.join(DOCUMENT_ID, "bob", messenger, undefined, {
+        ...IMMEDIATE,
+        creatorMemberId: "alice",
+      });
 
       alice.edit((fragment) => insertPlainText(fragment, 0, "x"));
       await bob.sync();
