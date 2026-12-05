@@ -20,8 +20,16 @@ permissions:
 # --config.ignore-pnpmfile=true), since the command line outranks configuration. A lock
 # produced with a hook file records its checksum and then fails to install here, without
 # running it. tools/ci-wiring.test.ts asserts the variable and the flags.
+#
+# Which pnpm runs is decided here, not in package.json, which is not the CI role's: every
+# pnpm/action-setup step names the version, and the action refuses a `packageManager` in
+# package.json that names another. pnpm itself would still switch to the version that
+# `devEngines.packageManager` names; pm_on_fail=error makes it stop instead. A pnpm update
+# therefore needs the CI role, and what docs/network-policy.md says of pnpm is checked again
+# then. tools/ci-wiring.test.ts asserts the pins and the variable.
 env:
   pnpm_config_ignore_pnpmfile: "true"
+  pnpm_config_pm_on_fail: "error"
 
 # Every checkout leaves the token off the disk (persist-credentials: false): no step after it
 # needs git's credentials, and a dependency's install script or a test could read them there.
@@ -34,6 +42,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.22.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -87,6 +97,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.22.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -123,6 +135,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.22.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -162,6 +176,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.22.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc

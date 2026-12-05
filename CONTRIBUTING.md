@@ -42,7 +42,8 @@ simply weaken its own checks.
 - **pnpm's configuration**: `pnpm-workspace.yaml`, `.npmrc` wherever it is, and
   `.pnpmfile.*`. Their settings can decide what runs when pnpm runs (a hook file,
   `nodeOptions`, `scriptShell`, the Node version), and the network-isolation job runs pnpm
-  before its egress block goes up;
+  before its egress block goes up. The pnpm version CI runs is the one the workflow names;
+  `packageManager` in package.json has to agree with it, so a pnpm update needs the CI role;
 - the **local test servers** the CI jobs start: `infra/matrix-testserver/` and
   `infra/email-testserver/`. The workflow calls them directly rather than through
   `pnpm run matrix:up` / `email:up`, because they run before the network-isolation job's

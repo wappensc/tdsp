@@ -6,6 +6,7 @@ read_when:
   - "netcheck, depcruise, the Vitest network guard or the network-isolation job fails"
   - "Changing network-policy.json or tools/network-modules.json"
   - "Adding an npm package that a package, bridge, tool or test infrastructure file imports"
+  - "Updating the pnpm version CI runs"
 ---
 
 # Network-egress policy
@@ -115,6 +116,12 @@ package first-party. Naming a first-party package in the `overrides` of
 `pnpm-workspace.yaml` or in `.pnpmfile.cjs` fails too, as an earlier and clearer message than
 the lock's. The root package.json's `pnpm.overrides` and `resolutions` are not read: pnpm 11
 ignores both.
+
+What this section says of pnpm was tried with the version CI runs, which the workflow names
+(#156): every `pnpm/action-setup` step pins it, the root package.json's `packageManager` has to
+name the same one or the action refuses to run, and `pnpm_config_pm_on_fail=error` makes pnpm
+stop rather than switch to another version that `devEngines.packageManager` names. A pnpm
+update therefore needs the CI role, and this section is checked against the new version then.
 
 The file is the CI role's, so a new dependency of first-party code needs the CI role once.
 An entry names a package, not a version: an update of a `network-free` package does not reach
