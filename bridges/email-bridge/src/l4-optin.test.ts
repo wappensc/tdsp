@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -46,12 +48,28 @@ describe("the email L4 specs are opt-in", () => {
       };
       env.L4_EMAIL = undefined;
       env.L4_EMAIL_CONTRACT = undefined;
-      const output = execFileSync(
-        process.execPath,
-        [vitest, "run", `bridges/email-bridge/src/${file}`, "--reporter=json"],
-        { encoding: "utf8", env: env as NodeJS.ProcessEnv },
-      );
-      const report = JSON.parse(output.slice(output.indexOf("{"))) as {
+      // The JSON reporter writes its report to a file, not to stdout; one under the system's
+      // temporary directory, since the checkout may not be writable where the tests run.
+      const directory = mkdtempSync(join(tmpdir(), "tdsp-l4-optin-"));
+      const reportPath = join(directory, "report.json");
+      let output: string;
+      try {
+        execFileSync(
+          process.execPath,
+          [
+            vitest,
+            "run",
+            `bridges/email-bridge/src/${file}`,
+            "--reporter=json",
+            `--outputFile.json=${reportPath}`,
+          ],
+          { encoding: "utf8", env: env as NodeJS.ProcessEnv },
+        );
+        output = readFileSync(reportPath, "utf8");
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+      const report = JSON.parse(output) as {
         numTotalTests: number;
         numPassedTests: number;
         numFailedTests: number;
