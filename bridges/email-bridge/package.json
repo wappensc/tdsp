@@ -22,8 +22,6 @@
   "devDependencies": {
     "@tdsp/document-protocol": "workspace:*",
     "@tdsp/messenger-email": "workspace:*",
-    "@tdsp/reconciliation": "workspace:*",
-    "@types/mailparser": "^3.9.0",
-    "@types/nodemailer": "^7.0.4"
+    "@tdsp/reconciliation": "workspace:*"
   }
 }
