@@ -31,6 +31,11 @@ env:
   pnpm_config_ignore_pnpmfile: "true"
   pnpm_config_pm_on_fail: "error"
 
+# @matrix-org/matrix-sdk-crypto-nodejs downloads its native binary from a GitHub release in a
+# postinstall script and checks no hash, and that release can be changed (#164). So every job
+# checks the binary against tools/native-binaries.json right after its install or rebuild,
+# before anything loads it; tools/ci-wiring.test.ts asserts the step's place.
+#
 # Every checkout leaves the token off the disk (persist-credentials: false): no step after it
 # needs git's credentials, and a dependency's install script or a test could read them there.
 # tools/ci-wiring.test.ts asserts it.
@@ -49,6 +54,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-pnpmfile
+      - name: The crypto library's native binary is the pinned one
+        run: node --experimental-strip-types tools/native-binary-check-cli.ts
 
       # Every check is called directly, never through a package.json script: package.json is
       # not owned by the CI role (.github/CODEOWNERS), so a script there could be emptied and
@@ -104,6 +111,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-pnpmfile
+      - name: The crypto library's native binary is the pinned one
+        run: node --experimental-strip-types tools/native-binary-check-cli.ts
 
       - name: Start local Synapse test homeserver
         run: |
@@ -142,6 +151,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-pnpmfile
+      - name: The crypto library's native binary is the pinned one
+        run: node --experimental-strip-types tools/native-binary-check-cli.ts
 
       - name: Start local Greenmail test SMTP/IMAP server
         run: |
@@ -191,6 +202,8 @@ jobs:
       # needs is built by name, in the workspace package that depends on it (--recursive).
       - run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
       - run: pnpm --config.ignore-pnpmfile=true rebuild --recursive @matrix-org/matrix-sdk-crypto-nodejs
+      - name: The crypto library's native binary is the pinned one
+        run: node --experimental-strip-types tools/native-binary-check-cli.ts
 
       - name: Start local Synapse test homeserver
         run: |
