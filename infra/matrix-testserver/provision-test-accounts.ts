@@ -12,7 +12,7 @@ import { registerAccount } from "./register.ts";
 /**
  * Provisions "alice"/"bob" plus one unencrypted and one Megolm-encrypted
  * test room, both bob-joined — the fixture the Matrix bridge's live tests
- * use. Everything here is verified against a real v1.159.0 container, not
+ * use. Everything here is verified against a real v1.165.0 container, not
  * assumed from the documentation:
  *
  * - Registration uses Synapse's admin shared-secret API
