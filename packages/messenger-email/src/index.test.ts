@@ -231,7 +231,7 @@ function startFakeBridge(): Promise<{ server: Server; url: string; requests: unk
     });
   });
   return new Promise((resolve) => {
-    server.listen(0, () => {
+    server.listen(0, "127.0.0.1", () => {
       const { port } = server.address() as AddressInfo;
       resolve({ server, url: `http://127.0.0.1:${port}`, requests });
     });
@@ -613,7 +613,7 @@ describe("EmailMessengerPort", () => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ bounds: {}, profiles: [], defaultProfile: "gone" }));
     });
-    await new Promise<void>((resolve) => broken.listen(0, resolve));
+    await new Promise<void>((resolve) => broken.listen(0, "127.0.0.1", resolve));
     try {
       const { port: brokenPort } = broken.address() as AddressInfo;
       const brokenAdapter = new EmailMessengerPort(`http://127.0.0.1:${brokenPort}`);

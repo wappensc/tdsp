@@ -147,7 +147,7 @@ describe("matrix-bridge HTTP API", () => {
       bindStorePath,
     };
     server = createServer(deps);
-    await new Promise<void>((resolve) => server.listen(0, resolve));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
     baseUrl = `http://127.0.0.1:${port}`;
   });
@@ -186,7 +186,7 @@ describe("matrix-bridge HTTP API", () => {
       sync,
       bindStorePath,
     });
-    await new Promise<void>((resolve) => restarted.listen(0, resolve));
+    await new Promise<void>((resolve) => restarted.listen(0, "127.0.0.1", resolve));
     try {
       const { port } = restarted.address() as AddressInfo;
       expect(await instanceAt(`http://127.0.0.1:${port}`)).not.toBe(first);
@@ -215,7 +215,7 @@ describe("matrix-bridge HTTP API", () => {
       bindStorePath,
       ownDevice: { deviceId: "BRIDGEDEV", ed25519: "pubkey" },
     });
-    await new Promise<void>((resolve) => withDevice.listen(0, resolve));
+    await new Promise<void>((resolve) => withDevice.listen(0, "127.0.0.1", resolve));
     try {
       const { port } = withDevice.address() as AddressInfo;
       const response = await fetch(`http://127.0.0.1:${port}/device`);
@@ -410,7 +410,7 @@ describe("matrix-bridge HTTP API", () => {
       sync,
       bindStorePath,
     });
-    await new Promise<void>((resolve) => remote.listen(0, resolve));
+    await new Promise<void>((resolve) => remote.listen(0, "127.0.0.1", resolve));
     try {
       const { port } = remote.address() as AddressInfo;
       const response = await fetch(`http://127.0.0.1:${port}/transport-profile`);
@@ -729,7 +729,7 @@ describe("matrix-bridge with no account provisioned (BRG-1)", () => {
       },
       bindStorePath: join(bindStoreDir, "tdsp-channels.json"),
     });
-    await new Promise<void>((resolve) => server.listen(0, resolve));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
     baseUrl = `http://127.0.0.1:${port}`;
   });
