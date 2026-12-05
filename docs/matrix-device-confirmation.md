@@ -98,7 +98,8 @@ asks the person's other Matrix app, both show the same emoji, and the person con
 both. No secret then leaves that app, and the bridge never holds a private cross-signing
 key, not even for a moment.
 
-`@matrix-org/matrix-sdk-crypto-nodejs` (0.6.6, the newest release) has no API for it.
+`@matrix-org/matrix-sdk-crypto-nodejs` (0.7.0, the newest release, with the same API as 0.6.6)
+has no API for it.
 Interactive verification would mean moving the bridge to another binding of the same Rust
 library, such as `@matrix-org/matrix-sdk-crypto-wasm`, which does expose verification;
 that has not been tried here. The move would replace `crypto-machine.ts`, change how the

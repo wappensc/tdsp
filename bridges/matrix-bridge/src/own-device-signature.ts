@@ -1,5 +1,7 @@
 // Adapted from matrix-rust-sdk, commit 90db5fe383a9a325667c817e144ea6a711c90468, the version
-// that @matrix-org/matrix-sdk-crypto-nodejs 0.6.6 is built from:
+// that @matrix-org/matrix-sdk-crypto-nodejs 0.6.6 is built from; the functions named below are
+// the same in matrix-sdk-crypto 0.19.1, which 0.7.0 is built from, but for code behind the
+// feature `experimental-x509-identity-verification`, which the package does not enable:
 //   crates/matrix-sdk-crypto/src/identities/device.rs   (DeviceData::is_cross_signed_by_owner)
 //   crates/matrix-sdk-crypto/src/identities/user.rs     (OwnUserIdentityData::new, is_device_signed)
 //   crates/matrix-sdk-crypto/src/identities/manager.rs  (the own identity from a /keys/query)
