@@ -16,14 +16,14 @@
     "@tdsp/loopback": "workspace:*",
     "@tdsp/messenger-port": "workspace:*",
     "imapflow": "^1.0.191",
-    "mailparser": "^3.7.4",
+    "mailparser": "^3.15.0",
     "nodemailer": "^7.0.9"
   },
   "devDependencies": {
     "@tdsp/document-protocol": "workspace:*",
     "@tdsp/messenger-email": "workspace:*",
     "@tdsp/reconciliation": "workspace:*",
-    "@types/mailparser": "^3.4.6",
+    "@types/mailparser": "^3.9.0",
     "@types/nodemailer": "^7.0.4"
   }
 }
