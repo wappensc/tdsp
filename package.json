@@ -52,12 +52,12 @@
     "test:l4-signal-own-devices": "vitest run bridges/signal-bridge/src/l4-own-devices.test.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.5.9",
-    "@types/node": "^26.2.0",
+    "@biomejs/biome": "^2.6.8",
+    "@types/node": "^26.6.6",
     "@types/qrcode": "^1.5.6",
-    "dependency-cruiser": "^18.2.0",
+    "dependency-cruiser": "^18.8.0",
     "qrcode": "^1.5.4",
-    "typescript": "^6.0.3",
-    "vitest": "^4.1.11"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
   }
 }
