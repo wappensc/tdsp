@@ -42,6 +42,13 @@ updates:
         dependency-type: development
         patterns:
           - "*"
+    # TypeScript 7.0 is left out until 7.1 is released (#171). 7.0 ships no compiler API:
+    # tools/netcheck.ts cannot parse, and dependency-cruiser finds no compiler it supports
+    # and passes with "0 modules, 0 dependencies cruised", so its rules would check nothing.
+    # 7.1 brings a new API, which dependency-cruiser 18.8.0 supports. Remove this entry then.
+    ignore:
+      - dependency-name: typescript
+        versions: ["7.0.x"]
     commit-message:
       prefix: chore
       include: scope
