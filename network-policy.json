@@ -141,6 +141,11 @@
       "reason": "The Matrix bridge's end-to-end encryption state machine (crypto-machine.ts, device-confirmation.ts). It sends nothing itself: OlmMachine.outgoingRequests() hands the bridge the requests to send, and matrix-api.ts sends them under its own grant. It is a Rust binding, native code no scan reads; only the network-isolation job would see it open a socket."
     },
     {
+      "name": "dependency-cruiser",
+      "kind": "network-free",
+      "reason": "tools/depcruise-check.ts imports getAvailableTranspilers and format, to see whether it can read TypeScript and to print its report; the cruise itself runs its CLI as a child process. Its source requires no network module of Node."
+    },
+    {
       "name": "imapflow",
       "kind": "network",
       "reason": "The email bridge's IMAP client (mail-transport.ts): it opens its own TCP or TLS connection to the configured IMAP_HOST, so a file that imports it needs a grant, as mail-transport.ts has."
