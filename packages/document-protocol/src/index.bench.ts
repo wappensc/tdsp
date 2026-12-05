@@ -1,6 +1,6 @@
 import { InMemoryMessengerPort } from "@tdsp/messenger-mock";
 import { getPlainText, insertPlainText } from "@tdsp/reconciliation";
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 import { DocumentEngine } from "./index";
 
 // Lightweight benchmarks: time to first content and concurrent edit latency.
@@ -22,36 +22,41 @@ const IMMEDIATE = { batchWindowMs: 0 };
 // measure request and sync together, not sync() alone.
 describe("time to first render (join a document with prior history)", () => {
   for (const historySize of [10, 100, 1000]) {
-    bench(`join after ${historySize} prior edits`, async () => {
-      const messenger = new InMemoryMessengerPort();
-      const author = await DocumentEngine.create(
-        DOCUMENT_ID,
-        "author",
-        messenger,
-        undefined,
-        IMMEDIATE,
-      );
-      for (let i = 0; i < historySize; i++) {
-        author.edit((fragment) => insertPlainText(fragment, getPlainText(fragment).length, "x"));
-      }
-      await DocumentEngine.join(DOCUMENT_ID, "joiner", messenger, undefined, IMMEDIATE);
+    const name = `join after ${historySize} prior edits`;
+    test(name, async ({ bench }) => {
+      await bench(name, async () => {
+        const messenger = new InMemoryMessengerPort();
+        const author = await DocumentEngine.create(
+          DOCUMENT_ID,
+          "author",
+          messenger,
+          undefined,
+          IMMEDIATE,
+        );
+        for (let i = 0; i < historySize; i++) {
+          author.edit((fragment) => insertPlainText(fragment, getPlainText(fragment).length, "x"));
+        }
+        await DocumentEngine.join(DOCUMENT_ID, "joiner", messenger, undefined, IMMEDIATE);
+      }).run();
     });
   }
 });
 
 describe("concurrent edit latency (local edit to remote sync)", () => {
-  bench("one edit, one immediate sync", async () => {
-    const messenger = new InMemoryMessengerPort();
-    const alice = await DocumentEngine.create(
-      DOCUMENT_ID,
-      "alice",
-      messenger,
-      undefined,
-      IMMEDIATE,
-    );
-    const bob = await DocumentEngine.join(DOCUMENT_ID, "bob", messenger, undefined, IMMEDIATE);
+  test("one edit, one immediate sync", async ({ bench }) => {
+    await bench("one edit, one immediate sync", async () => {
+      const messenger = new InMemoryMessengerPort();
+      const alice = await DocumentEngine.create(
+        DOCUMENT_ID,
+        "alice",
+        messenger,
+        undefined,
+        IMMEDIATE,
+      );
+      const bob = await DocumentEngine.join(DOCUMENT_ID, "bob", messenger, undefined, IMMEDIATE);
 
-    alice.edit((fragment) => insertPlainText(fragment, 0, "x"));
-    await bob.sync();
+      alice.edit((fragment) => insertPlainText(fragment, 0, "x"));
+      await bob.sync();
+    }).run();
   });
 });
