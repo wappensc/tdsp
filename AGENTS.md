@@ -117,7 +117,7 @@ every package script, and how to run a single test file, is [docs/commands.md](d
 
 ## Repository conventions
 
-- TypeScript on Node.js 22.6 or later, a pnpm workspace (`packages/*`, `bridges/*`),
+- TypeScript on Node.js 22.12 or later, a pnpm workspace (`packages/*`, `bridges/*`),
   Biome, dependency-cruiser, Vitest.
 - Keep generated files and dependencies out of Git.
 - Do not copy or adapt third-party code without a decision recorded for it. A distributed
