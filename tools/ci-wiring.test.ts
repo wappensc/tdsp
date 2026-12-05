@@ -107,6 +107,40 @@ describe("the CI workflow cannot be sidestepped from outside the CI role's files
     }
   });
 
+  it("runs the pnpm version the workflow names, and no other", () => {
+    const workflows = readdirSync(`${repoRoot}/.github/workflows`).filter((f) =>
+      /\.ya?ml$/.test(f),
+    );
+    const manifest = JSON.parse(read("package.json")) as { packageManager?: string };
+    const wanted = /^pnpm@(\d+\.\d+\.\d+)$/.exec(manifest.packageManager ?? "")?.[1];
+    expect(wanted, "package.json names one exact pnpm version").toBeDefined();
+    let setups = 0;
+    for (const file of workflows) {
+      const workflow = read(`.github/workflows/${file}`);
+      const lines = workflow.split("\n");
+      for (const [index, line] of lines.entries()) {
+        if (!/^\s+- uses: pnpm\/action-setup@/.test(line)) continue;
+        setups += 1;
+        // The pin, and package.json agreeing with it: pnpm/action-setup refuses a mismatch.
+        expect(lines.slice(index + 1, index + 3).join("\n"), `${file}:${index + 1}`).toMatch(
+          new RegExp(`^ +with:\\n +version: ${wanted?.replace(/\./g, "\\.")}$`),
+        );
+      }
+      const code = lines.filter((line) => !/^\s*#/.test(line));
+      if (code.some((line) => /\bpnpm\b/.test(line))) {
+        // pnpm stops instead of switching to the version devEngines.packageManager names.
+        expect(workflow, file).toMatch(
+          /^env:\n(?: {2}.*\n)* {2}pnpm_config_pm_on_fail: "error"\n/m,
+        );
+        expect(
+          code.join("\n").match(/pm_on_fail|pm-on-fail|pmOnFail|\bwith current\b/g),
+          `${file}: set once, not overridden`,
+        ).toHaveLength(1);
+      }
+    }
+    expect(setups).toBeGreaterThan(0);
+  });
+
   it("proves that the Matrix and email tests ran instead of skipping", () => {
     for (const name of ["matrix", "email"]) {
       expect(job(name), `${name} job`).toContain("tools/test-run-check-cli.ts vitest-report.json");
