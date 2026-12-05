@@ -17,7 +17,7 @@
     "@tdsp/messenger-port": "workspace:*",
     "imapflow": "^1.0.191",
     "mailparser": "^3.7.4",
-    "nodemailer": "^7.0.9"
+    "nodemailer": "^10.6.1"
   },
   "devDependencies": {
     "@tdsp/document-protocol": "workspace:*",

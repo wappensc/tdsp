@@ -48,8 +48,8 @@ importers:
         specifier: ^3.7.4
         version: 3.9.28
       nodemailer:
-        specifier: ^7.0.9
-        version: 7.0.13
+        specifier: ^10.6.1
+        version: 10.6.1
     devDependencies:
       '@tdsp/document-protocol':
         specifier: workspace:*
@@ -785,9 +785,9 @@ packages:
     resolution: {integrity: sha512-He9XskOFms62SyAKkLu8CcGcYHAo+BSHSsORI8s4PJH8qZgZY4L4lDfvyN0twvmbpyG+eGrxpyBlskj9d9rJ8A==}
     engines: {node: '>=20.0.0'}
 
-  nodemailer@7.0.13:
-    resolution: {integrity: sha512-PNDFSJdP+KFgdsG3ZzMXCgquO7I6McjY2vlqILjtJd0hy8wEvtugS9xKRF2NWlPNGxvLCXlTNIae4serI7dinw==}
-    engines: {node: '>=6.0.0'}
+  nodemailer@10.6.1:
+    resolution: {integrity: sha512-d7kfFfS/tR4Aca+SBvRaQ+MXKNv7d2JiRe5TxaRcFT/kYMh4GGPnW9aKksTIEvyEbA7d/7HYWE4YPDEHxzJj/g==}
+    engines: {node: '>=20.0.0'}
 
   obug@2.1.4:
     resolution: {integrity: sha512-4a+OsYv9UktOJKE+l1A4OufDgdRF9PifWj+tJnHURo/P+WOxpG4GzUFL9qCalmWauao6ogiG+QvnCovwPoyAWA==}
@@ -1653,7 +1653,7 @@ snapshots:
 
   nodemailer@10.0.10: {}
 
-  nodemailer@7.0.13: {}
+  nodemailer@10.6.1: {}
 
   obug@2.1.4: {}
 
