@@ -6,7 +6,7 @@ time, in the manner of RFC 7942. It is not part of the protocol: the protocol is
 this file says is verified is verified by the tests in this repository; what it says is
 not verified is a known gap, not an oversight waiting to be found.
 
-**Status as of TDSP 2.0 (6 November 2026), release v2.0.0.** The reference engine is the
+**Status as of TDSP 2.0 (6 November 2026), release v2.0.1.** The reference engine is the
 four packages of [Appendix F](SPECIFICATION.md#appendix-f-reference-implementation) and
 implements TDSP 2.0. The bridges and adapters are this repository's, carried on for 2.0: they serve the
 transport profile of §3.5 (TRN-13) and implement of the bindings' 2.0 requirements what the rows
@@ -317,7 +317,7 @@ protocol.
   devices signed, given the keys and their frames delivered like any other's. MTX-4 no longer
   allows frames of a Megolm session whose sending device could not be checked; whether the
   bridge's decryption still takes them is not checked here.
-  **v2.0.0 is released with this gap.** Its Matrix bridge does not meet MTX-4's room-key
+  **v2.0.0 and v2.0.1 are released with this gap.** Their Matrix bridge does not meet MTX-4's room-key
   MUST: a device a homeserver adds to an account reads the encrypted room, and cannot write in
   it. MTX-4 stays as written; another bridge can meet it. This repository's bridge meets it in
   a patch release once a crypto library shares room keys only with signed devices without the
