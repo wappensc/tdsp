@@ -23,7 +23,7 @@
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
     "typecheck": "tsc --noEmit",
-    "depcruise": "depcruise packages bridges --config .dependency-cruiser.cjs",
+    "depcruise": "node --experimental-strip-types tools/depcruise-check-cli.ts",
     "netcheck": "node --experimental-strip-types tools/netcheck-cli.ts",
     "requirement-ids": "node --experimental-strip-types tools/requirement-ids-cli.ts",
     "verify:network": "pnpm run netcheck && pnpm run depcruise && pnpm exec vitest run tools/",

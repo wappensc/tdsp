@@ -63,8 +63,11 @@ jobs:
       - name: Lint (Biome)
         run: pnpm exec biome check .
 
+      # Through tools/depcruise-check.ts, never bare: dependency-cruiser without a TypeScript
+      # compiler it supports cruises 0 modules and passes (#178). tools/netcheck-wiring.test.ts
+      # asserts it.
       - name: Architecture boundaries (dependency-cruiser)
-        run: pnpm exec depcruise packages bridges --config .dependency-cruiser.cjs
+        run: node --experimental-strip-types tools/depcruise-check-cli.ts
 
       # Must stay in this job AND in the root `ci` script: this workflow lists its steps one by
       # one instead of calling `pnpm run ci`, so a check registered in only one of the two places
