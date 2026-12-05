@@ -44,6 +44,11 @@ simply weaken its own checks.
   `nodeOptions`, `scriptShell`, the Node version), and the network-isolation job runs pnpm
   before its egress block goes up. The pnpm version CI runs is the one the workflow names;
   `packageManager` in package.json has to agree with it, so a pnpm update needs the CI role;
+- the **lock**, `pnpm-lock.yaml`: which version of each dependency is installed. The
+  network-isolation job builds a native module from it before its egress block goes up, and
+  `network-policy.json` and `license-policy.json` name packages, not versions, so the CI
+  role reads a new version again. A dependency's range in a `package.json` stays a
+  developer's; changing it changes the lock, which then waits for the CI role;
 - the **local test servers** the CI jobs start: `infra/matrix-testserver/` and
   `infra/email-testserver/`. The workflow calls them directly rather than through
   `pnpm run matrix:up` / `email:up`, because they run before the network-isolation job's

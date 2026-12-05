@@ -254,6 +254,11 @@ describe("CODEOWNERS gives the CI role what decides how the checks run", () => {
   ])("gives %s to the CI role: pnpm's configuration can decide what runs", (path) => {
     expect(owners(path)).toEqual(["@wappensc/ci"]);
   });
+
+  it("gives pnpm-lock.yaml to the CI role: a new version of a dependency is read again", () => {
+    expect(owners("pnpm-lock.yaml")).toEqual(["@wappensc/ci"]);
+    expect(owners("bridges/matrix-bridge/package.json")).toEqual([]);
+  });
 });
 
 /**
