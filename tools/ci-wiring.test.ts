@@ -235,7 +235,7 @@ describe("the CI workflow cannot be sidestepped from outside the CI role's files
     );
   });
 
-  it("reads every test server's compose file, and each names its image by a tag", () => {
+  it("reads every test server's compose file, and each names its image by a tag and its digest", () => {
     const entry = dependabotEntries().get("docker-compose") ?? "";
     const servers = readdirSync(`${repoRoot}/infra`).filter((name) =>
       readdirSync(`${repoRoot}/infra/${name}`).includes("docker-compose.yml"),
@@ -248,8 +248,11 @@ describe("the CI workflow cannot be sidestepped from outside the CI role's files
       ].map((match) => match[1] ?? "");
       expect(images.length, server).toBe(1);
       for (const image of images) {
-        expect(image, `${server}: Dependabot reads the tag`).toMatch(
-          /^[\w./-]+:[\w.-]+(@sha256:[0-9a-f]{64})?$/,
+        // The tag is what Dependabot reads and updates; the digest fixes what runs, since a
+        // tag can be moved to other content. The server starts before CI blocks egress, with
+        // the runner's sudo, so its image is pinned like a downloaded binary.
+        expect(image, `${server}: a tag, then the digest of that tag's content`).toMatch(
+          /^[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}$/,
         );
         const name = image.split(":")[0] ?? image;
         for (const file of readdirSync(`${repoRoot}/infra/${server}`).filter((f) =>
