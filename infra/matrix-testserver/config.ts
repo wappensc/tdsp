@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
  */
 
 /**
- * The image `docker-compose.yml` runs, pinned there to a release, not `:latest`. Read from
+ * The image `docker-compose.yml` runs, pinned there to a release and its digest. Read from
  * that file so that `generate-config.ts` and `docker-fs.ts` run the same image as the server,
  * whoever changes the pin (Dependabot proposes new releases in that file only).
  */

@@ -130,7 +130,8 @@ release, and assigns the pull request to a developer:
 - the **npm packages** of the workspace: the development tools in one pull request, each
   package the bridges distribute in one of its own;
 - the **images of the local test servers**, `infra/matrix-testserver/` and
-  `infra/email-testserver/`, one pull request for each.
+  `infra/email-testserver/`, one pull request for each. Each image is named by a tag and its
+  digest, and Dependabot updates both.
 
 Each of them touches a file the CI role owns (`.github/`, `pnpm-lock.yaml`, `infra/`), so it
 waits for `@wappensc/ci`. The developer it is assigned to:
