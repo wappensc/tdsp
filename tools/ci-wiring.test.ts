@@ -141,6 +141,26 @@ describe("the CI workflow cannot be sidestepped from outside the CI role's files
     expect(setups).toBeGreaterThan(0);
   });
 
+  it("checks the crypto library's native binary right after every install and rebuild", () => {
+    const workflow = read(".github/workflows/ci.yml");
+    const jobsSection = workflow.slice(workflow.indexOf("\njobs:\n"));
+    const jobs = [...jobsSection.matchAll(/^ {2}([a-z0-9_-]+):\n/gm)].map((m) => m[1] ?? "");
+    expect(jobs).toEqual(["ci", "matrix", "email", "network-isolation"]);
+    for (const name of jobs) {
+      const lines = job(name).split("\n");
+      const installs = lines
+        .map((line, index) => ({ line, index }))
+        .filter(({ line }) => /^\s+- run: pnpm .*\b(install|rebuild)\b/.test(line));
+      expect(installs.length, name).toBeGreaterThan(0);
+      // After the last one, since an install with --ignore-scripts downloads nothing.
+      const last = installs[installs.length - 1]?.index ?? -1;
+      expect(lines.slice(last + 1, last + 3).join("\n"), name).toBe(
+        "      - name: The crypto library's native binary is the pinned one\n" +
+          "        run: node --experimental-strip-types tools/native-binary-check-cli.ts",
+      );
+    }
+  });
+
   it("proves that the Matrix and email tests ran instead of skipping", () => {
     for (const name of ["matrix", "email"]) {
       expect(job(name), `${name} job`).toContain("tools/test-run-check-cli.ts vitest-report.json");

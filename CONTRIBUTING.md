@@ -63,8 +63,9 @@ simply weaken its own checks.
 What the CI jobs prove besides the tests themselves: every check is called directly, not
 through a `package.json` script; nothing a developer owns runs before the network-isolation
 job's egress block — no script, and no lifecycle script at install, where only the native
-module the suite needs is built, by name; the tests that need Synapse or Greenmail actually
-ran, none of them skipped; every security and wire test ran and passed
+module the suite needs is built, by name; the native binary that build or any install
+downloads is the one `tools/native-binaries.json` pins; the tests that need Synapse or
+Greenmail actually ran, none of them skipped; every security and wire test ran and passed
 (`tools/test-run-check.ts`).
 
 All of this rests on settings that live on GitHub — who is in which team, what `main`
@@ -82,6 +83,22 @@ developer cannot weaken is the machinery above.
 license — copyleft, commercial, unknown, or none — fails the check until the CI role adds
 an approval for that one package, under that exact license, with the reason, to
 `license-policy.json` ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
+
+### A dependency that downloads a native binary
+
+`@matrix-org/matrix-sdk-crypto-nodejs` fetches its `.node` file from a GitHub release in a
+postinstall script and checks no hash. The lock's `integrity` covers only the npm tarball,
+and the release can be changed after it is published (#164). So every CI job runs
+`tools/native-binary-check-cli.ts` right after its install or rebuild, before anything loads
+the binary: it fails unless the installed version is the one `tools/native-binaries.json`
+names and every `.node` file in the package hashes to the SHA-256 pinned for it there.
+
+- An update of the package fails CI until the CI role pins the new version's binaries in the
+  same pull request: their SHA-256, compared with the digest GitHub shows for the release
+  asset and with a download of one's own.
+- CI checks `linux-x64-gnu`; `darwin-arm64` is pinned too, so a developer on that platform can
+  run the check locally. An installation on any other platform is not checked, and the check
+  fails there for want of a pin.
 
 ### A change to the wire
 
