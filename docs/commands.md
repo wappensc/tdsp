@@ -17,7 +17,9 @@ Run from the repo root:
 - `pnpm run depcruise` — the dependency rules in `.dependency-cruiser.cjs`: the engine,
   the profile and the transport contract never depend on a concrete adapter, and no
   package imports a network module (except in its own `*.test.ts`/`*.bench.ts`), by the
-  lists netcheck reads too (`tools/network-modules.json`, `network-policy.json`).
+  lists netcheck reads too (`tools/network-modules.json`, `network-policy.json`). It runs
+  through `tools/depcruise-check.ts`, which also fails when dependency-cruiser cannot read
+  TypeScript or left a source file of `packages/` or `bridges/` uncruised.
 - `pnpm run netcheck` — every network primitive needs an annotation at the code site and a
   `network-policy.json` entry, and every npm package the code imports an entry under
   `packages` there. `pnpm run verify:network` — netcheck, depcruise and the
