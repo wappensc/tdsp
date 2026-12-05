@@ -293,12 +293,11 @@ export function checkAgainstManifest(
   policy: LicensePolicy,
 ): string[] {
   const violations: string[] = [];
-  // Grouped by name, not `name@version`: two genuinely different,
-  // simultaneously-resolved versions of one package name are real
-  // (verified — `imapflow`'s own transitive tree resolves both
-  // `nodemailer@7` (this project's own direct dependency) and
-  // `nodemailer@10` (a `libmime`/`@zone-eu/mailsplit` requirement) at
-  // once), so `packages` may record more than one entry per name.
+  // Grouped by name, not `name@version`: two versions of one package
+  // name can be resolved at once, each required by a different
+  // dependent (mailparser's tree, for one, needs `entities` 4 through
+  // `dom-serializer` and `entities` 7 through `htmlparser2`), so
+  // `packages` may record more than one entry per name.
   const recordedByName = new Map<string, RecordedPackage[]>();
   for (const entry of manifest.packages) {
     const existing = recordedByName.get(entry.name);
