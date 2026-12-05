@@ -80,7 +80,7 @@ Greenmail (Apache-2.0) run as containers for testing and are never part of a bri
 
 | Component | Version | License | Source |
 | --- | --- | --- | --- |
-| @matrix-org/matrix-sdk-crypto-nodejs | 0.6.6 | Apache-2.0 | https://github.com/matrix-org/matrix-rust-sdk-crypto-nodejs |
+| @matrix-org/matrix-sdk-crypto-nodejs | 0.7.0 | Apache-2.0 | https://github.com/matrix-org/matrix-rust-sdk-crypto-nodejs |
 | @pinojs/redact | 0.4.0 | MIT | https://github.com/pinojs/redact |
 | @selderee/plugin-htmlparser2 | 0.12.0 | MIT | https://github.com/mxxii/selderee |
 | @zone-eu/mailsplit | 5.4.16 | (MIT OR EUPL-1.1+) | https://github.com/zone-eu/mailsplit |
@@ -162,7 +162,8 @@ repository's maintainers decided to keep it, with these notices.
 [bridges/matrix-bridge/src/own-device-signature.ts](bridges/matrix-bridge/src/own-device-signature.ts)
 translates into TypeScript how matrix-rust-sdk decides that a device is signed by its owner's
 identity (`is_cross_signed_by_owner`), for the bridge's own device only, from the commit
-`90db5fe3` that `@matrix-org/matrix-sdk-crypto-nodejs` 0.6.6 is built from. matrix-rust-sdk is
+`90db5fe3` that `@matrix-org/matrix-sdk-crypto-nodejs` 0.6.6 is built from; the code it translates
+is the same in matrix-sdk-crypto 0.19.1, which 0.7.0 is built from (#161). matrix-rust-sdk is
 the Matrix.org Foundation's, under the Apache License 2.0 (Copyright 2020 The Matrix.org
 Foundation C.I.C.). The file names its sources, its copyright and license, and what was changed;
 the license text comes with every installation of the bridge, in the `LICENSE` of

@@ -13,7 +13,7 @@
     "confirm-device": "node --experimental-strip-types --env-file-if-exists=.env src/confirm-device-cli.ts"
   },
   "dependencies": {
-    "@matrix-org/matrix-sdk-crypto-nodejs": "^0.6.6",
+    "@matrix-org/matrix-sdk-crypto-nodejs": "^0.7.0",
     "@tdsp/bridge-log": "workspace:*",
     "@tdsp/loopback": "workspace:*",
     "@tdsp/messenger-port": "workspace:*"
