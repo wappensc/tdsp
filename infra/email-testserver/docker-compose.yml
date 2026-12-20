@@ -11,7 +11,7 @@
 # is what Dependabot reads to propose the next release (.github/dependabot.yml).
 services:
   greenmail:
-    image: greenmail/standalone:2.1.15@sha256:309ba544ea482e5d4265d09921cdab07c8dad2cc4481d715c9b8ff5d3f0a149f
+    image: greenmail/standalone:2.1.16@sha256:6922187fce3d4947e558f13e19f0902344506361f45aa765f952d42c0b508a3a
     container_name: tdsp-email-testserver
     restart: unless-stopped
     # On 127.0.0.1 only: without a host address Docker listens on every interface of the host,
