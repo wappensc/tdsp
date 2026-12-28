@@ -1,6 +1,6 @@
 {
   "$comment": "The wire lock (tools/wire-lock.ts): hashes of every frozen wire entry, published test vector, constant, normative wire section of the specification and binding document, with the specification's version and, within a draft, its marker. tools/wire-lock.wire.test.ts fails on any difference and names its kind; only the CI role may accept one, with `pnpm run wire:lock -- --accept <incompatible|addition|specification>`, which checks that the version, or within a draft the marker, moved accordingly. Never edit by hand.",
-  "specificationVersion": "2.0",
+  "specificationVersion": "2.1",
   "files": {
     "wire/frames-v1.json": {
       "frame": "2430f1a2ad2982d0067885488a4c89e21ad1d7c83b115ba8f1b20acc88dfaea8",
@@ -408,7 +408,7 @@
     "## 4. The payload frame": "de75860871f58f45353c0ab1bb0e5e0b024dac34ea2a029e2b36ff33957fefed",
     "## 5. Document profiles": "d0aa67f5e4b66452965006217f7db513cfdb3cd2c4c623ade7eb452a8b7dcdfa",
     "## 7. Control state": "75e25ca70c19bfd7dd50e688c9d5424f65efab3488b95f73aea25e14f7d2525a",
-    "## 11. Invitations": "c2dd20676f3a83e28d8d46e8f2c104babba190bef9cc5366cf34c1499027928b",
+    "## 11. Invitations": "6ddbce58e2952304b95dfa3135bde595a19c5d44922a1367e51c30a477e0e8af",
     "## Appendix A. Profile `yjs-paragraphs/1`": "efb8b05b24cfe1a7fc2a6dbb752ae5667428c33ba8ffa0eda7684159ef71c297",
     "## Appendix B. Recommended values": "55ff2977919145f7d5d4e84c7f567b86d7c3dc6b88b1469f729addcec9485fcb"
   },
