@@ -16,9 +16,12 @@ parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wa
 
 ### Changed
 
-- The email bridge uses nodemailer 10.6.1, imapflow 2.12.2 and mailparser 3.15.0 (#175).
+- The email bridge uses nodemailer 10.6.6, imapflow 2.12.2 and mailparser 3.15.4 (#175, #200).
   A poll whose IMAP search loses the connection now fails, as a poll whose connection
   cannot be opened already did, instead of reading no mail for that poll.
+- A mail server that offers PIPELINING, refuses the sender or every recipient and then drops
+  the connection: the email bridge now answers by that refusal (`429`, `409`, `413` or `502`),
+  where it answered `503` as for a server it cannot reach (#200).
 
 ### Fixed
 
@@ -29,6 +32,8 @@ parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wa
 
 ### Security
 
+- A mail with deeply nested HTML no longer costs the email bridge a conversion whose time grows
+  much faster than the mail: mailparser 3.15.4 also recognises the nesting 3.15.0 missed (#200).
 - The Matrix bridge uses `@matrix-org/matrix-sdk-crypto-nodejs` 0.8.0 instead of 0.7.0 (#196).
   With 0.7.0, crafted JSON the homeserver passes on could end the bridge's process
   (RUSTSEC-2026-0650). 0.8.0 also fixes four advisories about verifying identities, which the
