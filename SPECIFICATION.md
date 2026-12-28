@@ -1,6 +1,6 @@
 # TDSP — Together Document Sync Protocol
 
-**Specification · TDSP 2.0 · 6 November 2026**
+**Specification · TDSP 2.1 · 28 December 2026**
 
 ## 1. Introduction
 
@@ -46,9 +46,13 @@ replaceable ([§2.1](#21-layers)).
 
 ### 1.2 Status of this document
 
-This is **TDSP 2.0**, the core of the protocol. It changes the wire of
-TDSP 1.x incompatibly, in four places, and keeps every use case 1.x covers
-([§1.7](#17-what-must-stay)):
+This is **TDSP 2.1**, the core of the protocol. It changes no byte of TDSP 2.0's
+wire and adds one permission: an application may have its bridge bind a document
+before the person confirms the invitation (LIF-13). What this document says of 2.0
+holds for 2.1.
+
+TDSP 2.0 changed the wire of TDSP 1.x incompatibly, in four places, and keeps
+every use case 1.x covers ([§1.7](#17-what-must-stay)):
 
 - **Control state is a register per target** ([§7](#7-control-state)), merged
   like the content, instead of a numbered log with one writer. Every device of the
@@ -1481,7 +1485,8 @@ creator and with that profile, and sends the invitation ([§11](#11-invitations)
 
 ### 6.3 Joining a document
 
-A joiner's application reads an invitation and has its bridge bind the document
+A joiner's application reads an invitation and, once the person confirms it
+(INV-3) or before that as LIF-13 allows, has its bridge bind the document
 to the named channel, which re-checks that the joiner is really a member of it
 (BRG-5). If its engine does not implement the invitation's profile, it declines
 the invitation, through the binding just made ([§6.5](#65-declining-an-invitation),
@@ -1492,6 +1497,51 @@ and the engine bootstraps ([§8](#8-bootstrap-and-resync)).
   creator's MemberId.
   *Rationale:* without it no control frame and no resync response can be
   accepted (CTL-5, RSY-12); the engine would silently never converge.
+- **LIF-13** · *application* — An application MAY have its bridge bind a document
+  before the person confirms the invitation (INV-3), so that the bridge keeps what
+  arrives for the document meanwhile (BRG-17). Binding it so is not joining. The
+  application MUST NOT do so unless all of these hold:
+  - its bridge can remove a binding together with everything it keeps for the
+    document, and binds a document to a channel by the channel's id — not under the
+    email binding, whose bridge joins a thread with the participants and the keys the
+    invitation names (EML-5, EML-8);
+  - the invitation arrived as a message in the very channel it names, as the bridge
+    reports that channel — not as a link that reached the application any other way;
+  - the bridge has no binding for the documentId, and the application holds no
+    document under it.
+
+  Until the person confirms, the application MUST NOT create an engine for the
+  document, MUST NOT send anything for it but a `decline` (DCL-2), and MUST NOT treat
+  the creator or the profile the invitation names as confirmed because its bridge
+  recorded them with the binding. It then joins with what the person confirmed, which
+  need not be what it bound with:
+  - where that names another channel, the application MUST remove the binding before
+    it binds the document again;
+  - where it names the same channel but another creator or profile, the application
+    MUST bind the document again, to that channel and with what the person confirmed,
+    before it creates the engine, and need not remove the binding first.
+
+  The application MUST remove the binding when the person declines — after the
+  `decline`, if it sends one — and after a bounded time without an answer; an
+  invitation confirmed later is joined as if it had never been bound. It MUST bound
+  how many documents it holds bound so, and bind no further one at that bound.
+  *Rationale:* some messengers give each message to a device once and keep no history
+  (SIG-5). What the creator sends right after the invitation (LIF-9) then reaches the
+  joiner's device before the person confirms, perhaps days before, and a bridge
+  without a binding ignores it (BRG-10); the joiner waits until another participant is
+  online to answer (RSY-1). Kept, it is what the engine reads first, as on a messenger
+  that replays history. The engine depends on it no more than there (TRN-10), and
+  the person still edits only once it is bootstrapped (RSY-14). The binding grants
+  nothing and tells nobody: the bridge checks the membership, posts nothing (BRG-5) and
+  takes frames from that channel only (BRG-10). The conditions keep it so. A link
+  cannot prove which channel it came from (INV-7). An invitation is a message anyone in
+  a channel can write, naming any documentId: bound over an existing binding, it would
+  move a document the person holds into the channel of whoever wrote it, and what a
+  bridge kept from one channel would be delivered as another's. For the same reason the
+  invitation bound with may name another creator than the genuine one, which arrives
+  after it: left so, the binding contradicts what the person confirmed and the join can
+  fail, while what the bridge kept came from the right channel. And whoever can post
+  can send any number of invitations, so their number and their time are bounded.
 - **LIF-5** · *application* — A creator resuming its own document after a restart
   MUST rejoin it as creator with its persisted control state (CTL-26), and MUST
   NOT create it anew while it holds that state. An application MUST:
@@ -3778,7 +3828,8 @@ control snapshot, and everything else about pacing is the joiner's own
   lets every member see that a document was shared and by whom.
 - **INV-3** · *application* — Before joining, an application MUST show the person
   the document, the channel and the creator the invitation names, and MUST join
-  only after the person confirms. It MUST show the creator so that the person can
+  only after the person confirms; having the bridge bind the document before that,
+  as LIF-13 allows, is not joining. It MUST show the creator so that the person can
   tell them from anyone else, never only by a name the creator chose, such as the
   display name of a profile:
   - by an identifier the messenger keeps unique — the MemberId, or a phone number,
@@ -3852,7 +3903,8 @@ invitation.
   ignored because the same query also carries an application's own settings (a
   bridge override, say) and a later version's additions.
 - **INV-7** · *application* — An application MUST NOT derive trust from an
-  invitation beyond prefilling the join step: the creator it names takes effect
+  invitation beyond prefilling the join step and binding the document as LIF-13
+  allows: the creator it names takes effect
   only after the person confirms (INV-3), the profile is confirmed by the
   creator's snapshot (CTL-10), and membership is decided by the messenger and the
   bridge (BRG-5), not by holding the link. An invitation that names the person's
@@ -3927,7 +3979,7 @@ Four things on the wire carry a version, deliberately separate:
 | The envelope | `tdsp` in every envelope ([§13.1](bindings/bridges.md#131-the-common-envelope)) | An envelope field's meaning changes incompatibly |
 | A document profile | The major version in its id ([§5](#5-document-profiles)) | What the profile's bytes mean changes incompatibly |
 
-The frame format and the invitation are 2 in TDSP 2.0; the envelope and the one
+The frame format and the invitation are 2 since TDSP 2.0; the envelope and the one
 profile this specification defines stay 1, because neither changed. The
 documents carry versions of their own: the core, the bindings and the local
 bridge interface ([bindings/](bindings/)) each have one in their header, which
@@ -3935,11 +3987,11 @@ changes with what the document requires — how a binding carries a frame, say. 
 binding names the core versions whose frames it carries, and a change to one
 document needs no new version of another.
 
-The parts of TDSP 2.0, their versions, and which of them are stable:
+The parts of TDSP 2.1, their versions, and which of them are stable:
 
 | Part | Version | Status |
 |---|---|---|
-| Core (this document) | 2.0; frames and invitations `tdsp` 2 | Stable |
+| Core (this document) | 2.1; frames and invitations `tdsp` 2 | Stable |
 | Profile `yjs-paragraphs/1` ([Appendix A](#appendix-a-profile-yjs-paragraphs1)) | 1; Yjs update encoding version 1, by Yjs 13.6.33 | Stable |
 | Bridges and the envelope ([bridges.md](bindings/bridges.md)) | Bindings 2.0; envelope `tdsp` 1 | Stable |
 | Signal binding ([signal.md](bindings/signal.md)) | Bindings 2.0 | Stable |
@@ -4601,7 +4653,10 @@ keeps its own version 1, with the frame as a JSON string:
    person as its creator is that claim, nothing more (INV-7). Decline an invitation
    whose profile the engine does not implement, and show others' declines. Tell the
    person when an invitation, or a participant's frames, come from another version
-   (DCL-1, VER-4).
+   (DCL-1, VER-4). On a messenger without history, you may have the bridge bind the
+   document before the person confirms, so that what arrives meanwhile is kept:
+   never over an existing binding, bounded, and removed when the person declines or
+   does not answer (LIF-13).
 5. Show send status and loss evidence; show an error only for a dropped change,
    and undistributed changes until a resync went out, with an offer to send the
    whole state again (SND-8, SND-21). Show when sending waits for the person, and
@@ -4640,7 +4695,7 @@ keeps its own version 1, with the frame as a JSON string:
 
 ## Appendix F. Reference implementation
 
-*Informative.* The reference implementation of TDSP 2.0 is TypeScript: its
+*Informative.* The reference implementation of TDSP 2.1 is TypeScript: its
 engine runs on Node.js and in the browser, its bridges on Node.js.
 
 | Part | Class | What it is |
@@ -4825,6 +4880,7 @@ The changes have nine reasons, which the tables below cite by letter:
 | RSY-22 | An automatic request for gaps is let go when another's request to all heard within its expiry reaches no further, and counts as made; the answers to that one are taken | I: five devices with the same gap cost one request and one answer. |
 | LIF-11 | A device of the creator that holds the close sends it again, at most once per member in 10 min and once per read, when someone edits the closed document, but not for what its first read after a start brings | I: a member that lost the close, its repeat and the report after them writes on, and nobody can tell from an edit that a close came before it. |
 | LIF-12 | An application tells its engine when the person stops using the document and before sleep, tells a running engine how long it was away, and offers to synchronise now | I: the report goes before the device does; a running engine cannot see its absence; the person may know that another device is online again. |
+| LIF-13 (with INV-3, INV-7; new in 2.1) | An application may have its bridge bind a document before the person confirms the invitation, under conditions, and removes the binding when the person declines or does not answer in time | On a messenger without history, what the creator sent before the person confirmed was lost to the joiner, who then waited for someone online. |
 | LOS-15 | The `MUST NOT` of §10's opening as a requirement of its own | Without an ID §1.3 left it informative; the content is unchanged but for the creator's unanswered request (LOS-20) |
 | LOS-23 (with PRF-1, item 2) | What an engine holds for missing predecessors is bounded, given up beyond as *history truncated*; a profile says how | 1.x bounded the buffer of fragments; pieces wait in the CRDT's pending structures, which anyone in the channel can fill. |
 | LOS-24 | The definition of a digest, of the state digest and of the control digest | A definition every receiver compares across implementations needs an ID |
