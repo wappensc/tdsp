@@ -9,6 +9,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import nodePath from "node:path";
 import { isLoopbackOrigin, isLoopbackUrl } from "@tdsp/loopback";
 import type { Delivery } from "@tdsp/messenger-port";
 import {
@@ -253,6 +254,18 @@ export interface ServerDependencies {
 }
 
 /**
+ * The crypto store's directory for a bind store at `bindStorePath`: `crypto`, next to that file.
+ * `path` is the platform's `node:path`; a test passes `path.win32` to check Windows paths, whose
+ * separator is a backslash.
+ */
+export function cryptoStorePathFor(
+  bindStorePath: string,
+  path: Pick<typeof nodePath, "dirname" | "join"> = nodePath,
+): string {
+  return path.join(path.dirname(bindStorePath), "crypto");
+}
+
+/**
  * Wires `createMatrixRoomReader`/`createCryptoMachine`/
  * `createMatrixRoomWriter`/`createSyncState` together from one
  * `MatrixApiConfig` + bind-store path — what `index.ts` actually calls.
@@ -265,8 +278,7 @@ export async function createLiveServerDependencies(
   config: MatrixApiConfig,
   bindStorePath: string,
 ): Promise<Pick<ServerDependencies, "rooms" | "writer" | "sync"> & { crypto: LiveCryptoMachine }> {
-  const cryptoStorePath = `${bindStorePath.replace(/\/[^/]*$/, "")}/crypto`;
-  const crypto = await createCryptoMachine(config, cryptoStorePath);
+  const crypto = await createCryptoMachine(config, cryptoStorePathFor(bindStorePath));
   return {
     rooms: createMatrixRoomReader(config),
     writer: createMatrixRoomWriter(config, crypto),
