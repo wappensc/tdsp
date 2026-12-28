@@ -148,7 +148,7 @@
     },
     {
       "name": "mailparser",
-      "version": "3.15.0",
+      "version": "3.15.4",
       "license": "MIT"
     },
     {
@@ -163,7 +163,7 @@
     },
     {
       "name": "nodemailer",
-      "version": "10.6.1",
+      "version": "10.6.6",
       "license": "MIT-0"
     },
     {

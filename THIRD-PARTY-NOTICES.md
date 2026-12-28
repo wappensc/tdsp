@@ -109,10 +109,10 @@ Greenmail (Apache-2.0) run as containers for testing and are never part of a bri
 | libmime | 5.6.5 | MIT | https://github.com/nodemailer/libmime |
 | libqp | 3.0.2 | MIT | https://github.com/nodemailer/libqp |
 | linkify-it | 6.1.0 | MIT | https://github.com/markdown-it/linkify-it |
-| mailparser | 3.15.0 | MIT | https://github.com/nodemailer/mailparser |
+| mailparser | 3.15.4 | MIT | https://github.com/nodemailer/mailparser |
 | ms | 2.1.3 | MIT | https://github.com/vercel/ms |
 | node-downloader-helper | 2.1.11 | MIT | https://github.com/hgouveia/node-downloader-helper |
-| nodemailer | 10.6.1 | MIT-0 | https://github.com/nodemailer/nodemailer |
+| nodemailer | 10.6.6 | MIT-0 | https://github.com/nodemailer/nodemailer |
 | on-exit-leak-free | 2.1.2 | MIT | https://github.com/mcollina/on-exit-or-gc |
 | parseley | 0.13.1 | MIT | https://github.com/mxxii/parseley |
 | peberminta | 0.10.0 | MIT | https://github.com/mxxii/peberminta |

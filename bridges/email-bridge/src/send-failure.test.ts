@@ -133,8 +133,11 @@ describe("classifySendFailure", () => {
  */
 function scriptedSmtpServer(script: {
   auth?: string;
+  mail?: string;
   rcpt?: (line: string) => string;
   afterData?: string;
+  /** Offers PIPELINING, and drops the connection where DATA would be answered. */
+  pipeliningDropsAtData?: boolean;
 }): Promise<{ server: Server; port: number }> {
   const sockets = new Set<Socket>();
   const server = createNetServer((socket) => {
@@ -157,11 +160,16 @@ function scriptedSmtpServer(script: {
             socket.write(script.afterData ?? "250 queued\r\n");
           }
         } else if (/^(EHLO|HELO)/.test(line)) {
-          socket.write("250-fake\r\n250 AUTH PLAIN LOGIN\r\n");
+          const pipelining = script.pipeliningDropsAtData ? "250-PIPELINING\r\n" : "";
+          socket.write(`250-fake\r\n${pipelining}250 AUTH PLAIN LOGIN\r\n`);
         } else if (line.startsWith("AUTH")) {
           socket.write(script.auth ?? "235 ok\r\n");
+        } else if (line.startsWith("MAIL")) {
+          socket.write(script.mail ?? "250 ok\r\n");
         } else if (line.startsWith("RCPT")) {
           socket.write(script.rcpt?.(line) ?? "250 ok\r\n");
+        } else if (line.startsWith("DATA") && script.pipeliningDropsAtData) {
+          socket.end();
         } else if (line.startsWith("DATA")) {
           inData = true;
           socket.write("354 go on\r\n");
@@ -250,5 +258,30 @@ describe("classifySendFailure, on what the real nodemailer throws", () => {
           line.includes("b@example.org") ? "552 5.2.2 Mailbox full\r\n" : "250 ok\r\n",
       }),
     ).toBe(422);
+  });
+
+  describe("a server with PIPELINING that refuses and then drops the connection: by its reply, not as unreachable", () => {
+    it("the sender refused for now, 450: a rate limit", async () => {
+      expect(
+        await statusOfSendThrough({
+          pipeliningDropsAtData: true,
+          mail: "450 Requested mail action not taken: mailbox unavailable\r\n",
+          rcpt: () => "503 need MAIL first\r\n",
+        }),
+      ).toBe(429);
+    });
+
+    it("every recipient's mailbox full, 552 5.2.2: needs-person", async () => {
+      expect(
+        await statusOfSendThrough({
+          pipeliningDropsAtData: true,
+          rcpt: () => "552 5.2.2 Mailbox full\r\n",
+        }),
+      ).toBe(409);
+    });
+
+    it("no refusal before the connection drops: unreachable, 503", async () => {
+      expect(await statusOfSendThrough({ pipeliningDropsAtData: true })).toBe(503);
+    });
   });
 });
