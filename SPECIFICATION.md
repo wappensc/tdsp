@@ -1513,9 +1513,13 @@ and the engine bootstraps ([§8](#8-bootstrap-and-resync)).
   Until the person confirms, the application MUST NOT create an engine for the
   document, MUST NOT send anything for it but a `decline` (DCL-2), and MUST NOT treat
   the creator or the profile the invitation names as confirmed because its bridge
-  recorded them with the binding. It then joins with what the person confirmed: where
-  that names another channel than the binding, the application MUST remove the binding
-  before it binds the document again.
+  recorded them with the binding. It then joins with what the person confirmed, which
+  need not be what it bound with:
+  - where that names another channel, the application MUST remove the binding before
+    it binds the document again;
+  - where it names the same channel but another creator or profile, the application
+    MUST bind the document again, to that channel and with what the person confirmed,
+    before it creates the engine, and need not remove the binding first.
 
   The application MUST remove the binding when the person declines — after the
   `decline`, if it sends one — and after a bounded time without an answer; an
@@ -1533,7 +1537,10 @@ and the engine bootstraps ([§8](#8-bootstrap-and-resync)).
   cannot prove which channel it came from (INV-7). An invitation is a message anyone in
   a channel can write, naming any documentId: bound over an existing binding, it would
   move a document the person holds into the channel of whoever wrote it, and what a
-  bridge kept from one channel would be delivered as another's. And whoever can post
+  bridge kept from one channel would be delivered as another's. For the same reason the
+  invitation bound with may name another creator than the genuine one, which arrives
+  after it: left so, the binding contradicts what the person confirmed and the join can
+  fail, while what the bridge kept came from the right channel. And whoever can post
   can send any number of invitations, so their number and their time are bounded.
 - **LIF-5** · *application* — A creator resuming its own document after a restart
   MUST rejoin it as creator with its persisted control state (CTL-26), and MUST

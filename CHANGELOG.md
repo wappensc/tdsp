@@ -24,7 +24,8 @@ version. The binding documents keep their version, 2.0.
   meanwhile is kept. Only for an invitation that arrived in the channel it names, never over
   an existing binding, and only where the bridge can remove a binding with all it kept; the
   application creates no engine and sends nothing but a `decline` until the person confirms,
-  and removes the binding when the person declines or does not answer in time (#195).
+  binds again where the person confirmed another channel, creator or profile than it bound
+  with, and removes the binding when the person declines or does not answer in time (#195).
 
 ### Changed
 
