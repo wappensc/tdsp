@@ -12,7 +12,7 @@ options of the packages, to what the bridges offer, and to behaviour an applicat
 notice. Not listed: refactorings, tests and CI changes that change none of that. Numbers in
 parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wappensc/tdsp).
 
-## v2.1.0 — 2026-12-28 · implements TDSP 2.1
+## v2.1.0 — 2026-12-29 · implements TDSP 2.1
 
 Update a running Matrix or email bridge, whether or not you use what is new in TDSP 2.1: this
 release has security fixes for both. The Matrix bridge's crypto library is the urgent one
