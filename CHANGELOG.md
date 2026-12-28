@@ -12,7 +12,29 @@ options of the packages, to what the bridges offer, and to behaviour an applicat
 notice. Not listed: refactorings, tests and CI changes that change none of that. Numbers in
 parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wappensc/tdsp).
 
-## Unreleased
+## v2.1.0 — 2026-12-28 · implements TDSP 2.1
+
+Update a running Matrix or email bridge, whether or not you use what is new in TDSP 2.1: this
+release has security fixes for both. The Matrix bridge's crypto library is the urgent one
+(#196); its existing crypto store is used as it is. An application that acts on the status of
+a failed send or poll of the email bridge should read "Changed" (#175, #200).
+
+The specification gains one permission for applications (LIF-13), which is why this is a minor
+release. The wire, the packages' exports and persisted engine state are as in v2.0.1.
+
+### Security
+
+- The Matrix bridge uses `@matrix-org/matrix-sdk-crypto-nodejs` 0.8.0 instead of 0.7.0 (#196).
+  With 0.7.0, crafted JSON the homeserver passes on could end the bridge's process
+  (RUSTSEC-2026-0650). 0.8.0 also fixes four advisories about verifying identities, which the
+  bridge does not do (RUSTSEC-2026-0699 to 0702). An existing crypto store is used as it is.
+- The Matrix bridge does not take its own device for signed when one of its account's
+  cross-signing keys has more than one key, as the library no longer does (#196).
+- A to-device event, or a device's keys, with a JSON member the crypto library's parser
+  reserves for itself no longer keeps the Matrix bridge from the room keys of the same `/sync`
+  round or from the other devices of the same query (#196).
+- A mail with deeply nested HTML no longer costs the email bridge a conversion whose time grows
+  much faster than the mail: mailparser 3.15.4 also recognises the nesting 3.15.0 missed (#200).
 
 ### Specification: TDSP 2.1
 
@@ -42,20 +64,6 @@ version. The binding documents keep their version, 2.0.
   also when that path has no `/`: a bare file name, or a Windows path with backslashes. It
   created the store at `<that file>/crypto`, so the bind store could not be written and every
   `POST /bind` answered `502` (#190).
-
-### Security
-
-- A mail with deeply nested HTML no longer costs the email bridge a conversion whose time grows
-  much faster than the mail: mailparser 3.15.4 also recognises the nesting 3.15.0 missed (#200).
-- The Matrix bridge uses `@matrix-org/matrix-sdk-crypto-nodejs` 0.8.0 instead of 0.7.0 (#196).
-  With 0.7.0, crafted JSON the homeserver passes on could end the bridge's process
-  (RUSTSEC-2026-0650). 0.8.0 also fixes four advisories about verifying identities, which the
-  bridge does not do (RUSTSEC-2026-0699 to 0702). An existing crypto store is used as it is.
-- The Matrix bridge does not take its own device for signed when one of its account's
-  cross-signing keys has more than one key, as the library no longer does (#196).
-- A to-device event, or a device's keys, with a JSON member the crypto library's parser
-  reserves for itself no longer keeps the Matrix bridge from the room keys of the same `/sync`
-  round or from the other devices of the same query (#196).
 
 ## v2.0.1 — 2026-12-05 · implements TDSP 2.0
 
