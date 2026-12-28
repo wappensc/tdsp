@@ -14,6 +14,18 @@ parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wa
 
 ## Unreleased
 
+### Specification: TDSP 2.1
+
+No byte on the wire changes; the new permission and its conditions are why this is a minor
+version. The binding documents keep their version, 2.0.
+
+- LIF-13 (with INV-3, INV-7): an application may have its bridge bind a document before the
+  person confirms the invitation, so that on a messenger without history what arrives
+  meanwhile is kept. Only for an invitation that arrived in the channel it names, never over
+  an existing binding, and only where the bridge can remove a binding with all it kept; the
+  application creates no engine and sends nothing but a `decline` until the person confirms,
+  and removes the binding when the person declines or does not answer in time (#195).
+
 ### Changed
 
 - The email bridge uses nodemailer 10.6.6, imapflow 2.12.2 and mailparser 3.15.4 (#175, #200).

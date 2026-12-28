@@ -6,9 +6,9 @@ time, in the manner of RFC 7942. It is not part of the protocol: the protocol is
 this file says is verified is verified by the tests in this repository; what it says is
 not verified is a known gap, not an oversight waiting to be found.
 
-**Status as of TDSP 2.0 (6 November 2026), release v2.0.1.** The reference engine is the
+**Status as of TDSP 2.1 (28 December 2026), after release v2.0.1.** The reference engine is the
 four packages of [Appendix F](SPECIFICATION.md#appendix-f-reference-implementation) and
-implements TDSP 2.0. The bridges and adapters are this repository's, carried on for 2.0: they serve the
+implements TDSP 2.1, which adds to 2.0 one permission for an application (LIF-13). The bridges and adapters are this repository's, carried on for 2.0: they serve the
 transport profile of §3.5 (TRN-13) and implement of the bindings' 2.0 requirements what the rows
 below say; what they do not yet implement is listed under
 [gaps of this implementation](#gaps-of-this-implementation). Where a row rests on evidence
@@ -332,6 +332,11 @@ protocol.
 - **No bridge of this repository offers channel operations** (bindings §12.5, a MAY): adding or
   removing a person happens in the messenger's own client, which LIF-10 then shows as an
   inconsistency, so an application on these bridges alone cannot meet LIF-9.
+- **No bridge of this repository can remove a binding**, so an application on these bridges
+  alone cannot bind a document before the person confirms the invitation (LIF-13, a MAY). The
+  Signal and the Matrix bridge overwrite a binding when a document is bound again and go on
+  offering what they kept from the channel before, which is what LIF-13's conditions guard
+  against.
 - **The email bridge's memory of seen messages** grows with the thread (a few hundred
   bytes per mail); bounding it needs an IMAP UID position — the same position that would
   let the bridge's cursor (TRN-18), kept only in memory today, survive a restart.
