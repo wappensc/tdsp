@@ -28,6 +28,32 @@ import { isOwnDeviceCrossSigned } from "./own-device-signature.ts";
 const SHIELD_COLOR_NONE = 2;
 
 /**
+ * An object member serde_json, the library's JSON parser, reserves for itself. Any Matrix user can
+ * send this device a to-device event that has it, and any user can have it in their device keys;
+ * a local Synapse passes both on. The library then refuses the whole text it is in
+ * ("unsupported nesting of RawValue"): the other to-device events of the /sync round, room keys
+ * among them, or every other device of a key query.
+ */
+const RESERVED_JSON_MEMBER = "$serde_json::private::RawValue";
+
+/**
+ * `text`, JSON from the homeserver, as the library can read it: without that member, wherever it
+ * is. Device keys that had it no longer match their signature, so the library leaves that device
+ * out. A text without it is passed on as it is.
+ */
+function readableByLibrary(text: string): string {
+  let found = false;
+  const value: unknown = JSON.parse(text, (key, member: unknown) => {
+    if (key === RESERVED_JSON_MEMBER) {
+      found = true;
+      return undefined;
+    }
+    return member;
+  });
+  return found ? JSON.stringify(value) : text;
+}
+
+/**
  * This bridge's own device is not signed by its account's identity, so it may not send into an
  * encrypted room (MTX-4): Matrix clients share no room keys with it, and members would refuse
  * what it sends. Only a person lifts it, by confirming the device with the account's recovery
@@ -139,7 +165,7 @@ async function processOutgoingRequests(
         // that is a real gap, not something to silently half-handle.
         throw new Error(`unhandled OlmMachine outgoing request: ${request.constructor.name}`);
       }
-      await machine.markRequestAsSent(request.id, request.type, response);
+      await machine.markRequestAsSent(request.id, request.type, readableByLibrary(response));
     }
   }
   throw new Error("processOutgoingRequests did not converge after 10 rounds");
@@ -185,7 +211,7 @@ export async function createCryptoMachine(
     await machine.updateTrackedUsers(ids);
     const query = machine.queryKeysForUsers(ids);
     const response = await queryKeys(config, query.body);
-    await machine.markRequestAsSent(query.id, query.type, response);
+    await machine.markRequestAsSent(query.id, query.type, readableByLibrary(response));
   }
 
   /**
@@ -223,7 +249,7 @@ export async function createCryptoMachine(
       if (unqueried.length > 0) {
         const query = machine.queryKeysForUsers(unqueried.map((id) => new UserId(id)));
         const response = await queryKeys(config, query.body);
-        await machine.markRequestAsSent(query.id, query.type, response);
+        await machine.markRequestAsSent(query.id, query.type, readableByLibrary(response));
         for (const id of unqueried) {
           queriedAfterFirstSync.add(id);
         }
@@ -238,7 +264,11 @@ export async function createCryptoMachine(
       const missingSessions = await machine.getMissingSessions(memberIds);
       if (missingSessions) {
         const response = await claimKeys(config, missingSessions.body);
-        await machine.markRequestAsSent(missingSessions.id, missingSessions.type, response);
+        await machine.markRequestAsSent(
+          missingSessions.id,
+          missingSessions.type,
+          readableByLibrary(response),
+        );
       }
 
       // To every device of every member, not only those their owners signed as MTX-4 asks: the
@@ -318,7 +348,7 @@ export async function createCryptoMachine(
         ownSignedSinceLastChange = false;
       }
       await machine.receiveSyncChanges(
-        JSON.stringify(toDeviceEvents),
+        readableByLibrary(JSON.stringify(toDeviceEvents)),
         new DeviceLists(
           deviceListsChanged.map((id) => new UserId(id)),
           deviceListsLeft.map((id) => new UserId(id)),

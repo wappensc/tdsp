@@ -142,6 +142,8 @@ async function cases(m) {
   const foreignKeys = { ...withoutSignatures(m.deviceKeys), keys: { ...m.deviceKeys.keys, ["ed25519:" + DEVICE]: foreign.publicKey } };
   const otherId = await m.selfSign({ ...withoutSignatures(m.deviceKeys), device_id: "OTHERDEVICE" });
   const badKey = xsk("self_signing", ssk, undefined, { keys: { ["ed25519:" + ssk.publicKey]: ssk.publicKey, "ed25519:~bad": "bm90IGEga2V5" } });
+  const second = (usage, own, signer, extra) => { const k = xsk(usage, own); const v = { ...k, keys: { ...k.keys, ...extra } }; return signer === undefined ? v : signedBy(v, signer); };
+  const another = { ["ed25519:" + other.publicKey]: other.publicKey };
   return [
     ["a valid chain", answer(device)],
     ["a member of the self-signing key that the master key signed too", answer(device, { self_signing_keys: { [USER]: xsk("self_signing", ssk, master, { "org.example.extra": "kept" }) } })],
@@ -158,6 +160,10 @@ async function cases(m) {
     ["the device's keys naming another device, signed by this one", answer(signedBy(otherId, ssk))],
     ["a self-signing key of another user, signed by the master key", answer(device, { self_signing_keys: { [USER]: signedBy({ ...xsk("self_signing", ssk), user_id: "@bob:example.org" }, master) } })],
     ["a self-signing key with a second Ed25519 key that is no key", answer(device, { self_signing_keys: { [USER]: signedBy(badKey, master) } })],
+    ["a master key with a second, valid Ed25519 key", answer(device, { master_keys: { [USER]: second("master", master, undefined, another) } })],
+    ["a self-signing key with a second, valid Ed25519 key, signed by the master key", answer(device, { self_signing_keys: { [USER]: second("self_signing", ssk, master, another) } })],
+    ["a user-signing key with a second, valid Ed25519 key, signed by the master key", answer(device, { user_signing_keys: { [USER]: second("user_signing", usk, master, another) } })],
+    ["a master key with a second key of another kind", answer(device, { master_keys: { [USER]: second("master", master, undefined, { "org.example.kind:1": "abc" }) } })],
   ];
 }
 const held = [];
@@ -213,6 +219,10 @@ describe("the own device's signature, as the library judges it (MTX-4)", () => {
         ["the device's keys naming another device, signed by this one", false],
         ["a self-signing key of another user, signed by the master key", false],
         ["a self-signing key with a second Ed25519 key that is no key", false],
+        ["a master key with a second, valid Ed25519 key", false],
+        ["a self-signing key with a second, valid Ed25519 key, signed by the master key", false],
+        ["a user-signing key with a second, valid Ed25519 key, signed by the master key", false],
+        ["a master key with a second key of another kind", false],
       ]);
       for (const { name, answer, own, library } of verdicts) {
         expect(isOwnDeviceCrossSigned(answer, own), name).toBe(library);
