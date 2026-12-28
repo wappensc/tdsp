@@ -27,6 +27,18 @@ parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wa
   created the store at `<that file>/crypto`, so the bind store could not be written and every
   `POST /bind` answered `502` (#190).
 
+### Security
+
+- The Matrix bridge uses `@matrix-org/matrix-sdk-crypto-nodejs` 0.8.0 instead of 0.7.0 (#196).
+  With 0.7.0, crafted JSON the homeserver passes on could end the bridge's process
+  (RUSTSEC-2026-0650). 0.8.0 also fixes four advisories about verifying identities, which the
+  bridge does not do (RUSTSEC-2026-0699 to 0702). An existing crypto store is used as it is.
+- The Matrix bridge does not take its own device for signed when one of its account's
+  cross-signing keys has more than one key, as the library no longer does (#196).
+- A to-device event, or a device's keys, with a JSON member the crypto library's parser
+  reserves for itself no longer keeps the Matrix bridge from the room keys of the same `/sync`
+  round or from the other devices of the same query (#196).
+
 ## v2.0.1 — 2026-12-05 · implements TDSP 2.0
 
 `checkPolicy` in `tools/netcheck.ts` now requires a `packages` list in `network-policy.json`

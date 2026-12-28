@@ -1,12 +1,14 @@
 // Adapted from matrix-rust-sdk, commit 90db5fe383a9a325667c817e144ea6a711c90468, the version
-// that @matrix-org/matrix-sdk-crypto-nodejs 0.6.6 is built from; the functions named below are
-// the same in matrix-sdk-crypto 0.19.1, which 0.7.0 is built from, but for code behind the
-// feature `experimental-x509-identity-verification`, which the package does not enable:
+// that @matrix-org/matrix-sdk-crypto-nodejs 0.6.6 is built from, and brought up to
+// matrix-sdk-crypto 0.20.1, which 0.8.0 is built from: a cross-signing key now has exactly one
+// key (`ensure_single_key`). The other functions named below are the same there, but for code
+// behind the feature `experimental-x509-identity-verification`, which the package does not enable:
 //   crates/matrix-sdk-crypto/src/identities/device.rs   (DeviceData::is_cross_signed_by_owner)
 //   crates/matrix-sdk-crypto/src/identities/user.rs     (OwnUserIdentityData::new, is_device_signed)
 //   crates/matrix-sdk-crypto/src/identities/manager.rs  (the own identity from a /keys/query)
 //   crates/matrix-sdk-crypto/src/types/cross_signing/   (verify_subkey, verify_device_keys,
-//                                                         get_first_key_and_id, key usage)
+//                                                         get_first_key_and_id,
+//                                                         ensure_single_key, key usage)
 //   crates/matrix-sdk-crypto/src/types/device_keys.rs   (check_self_signature)
 //   crates/matrix-sdk-crypto/src/olm/utility.rs         (signable JSON, verify_signature)
 // Copyright 2020 The Matrix.org Foundation C.I.C.
@@ -30,18 +32,19 @@ import { hasValidSignature } from "./device-confirmation.ts";
  * reactor running", deadpool-runtime 0.3.1). Tried in Node.js 22 on Linux: `getDevice()` then
  * `close()` aborted in 6 runs of 6; the same with the `Device` collected before `close()`, and
  * `close()` alone, in none. So every bridge that sent into an encrypted room aborted on exit, and
- * so did the Vitest workers of the Matrix tests in CI.
+ * so did the Vitest workers of the Matrix tests in CI. 0.8.0 drops the store inside the runtime
+ * it was opened in; whether this module can go is decided apart from that update (below).
  *
  * **What is checked**, as the library checks it for an own device, in this order:
  * 1. the master, self-signing and user-signing keys are the account's (`user_id`), each with
- *    exactly its own usage, and every Ed25519 key in them is a valid key;
+ *    exactly its own usage and exactly one key, a valid Ed25519 key: the Matrix specification
+ *    allows no second one, and a homeserver could add one of its own (RUSTSEC-2026-0699);
  * 2. the master key signed the self-signing and the user-signing key (`verify_subkey`): the
  *    library builds the own identity only from all three;
  * 3. the device is this one (`user_id`, `device_id`), it signed its keys with the Ed25519 key
  *    they publish (`check_self_signature`), and that key is the running bridge's;
  * 4. the self-signing key signed the device's keys (`verify_device_keys`).
- * A key signs with the first Ed25519 key of its `keys`, in key-id order, as
- * `get_first_key_and_id` takes it. A signature covers the object's canonical JSON without its
+ * A signature covers the object's canonical JSON without its
  * `signatures` and `unsigned`, every other member included, as the library keeps unknown
  * members. Anything missing or malformed is "not signed".
  *
@@ -58,8 +61,9 @@ import { hasValidSignature } from "./device-confirmation.ts";
  * - It answers from the homeserver's current answer, not from the library's stored identity, as
  *   the library does after its next query. A homeserver that replaces the account's identity is
  *   believed by both (§15.1).
- * Remove it once the library releases a `Device` before `close()`, or `close()` no longer
- * aborts with one still alive: the comparison test then shows the call to use again.
+ * Remove it once `close()` no longer aborts with a `Device` still alive: the comparison test then
+ * shows the call to use again. With 0.8.0 on macOS it no longer did in 3 runs of 3, where 0.7.0
+ * aborted in 3 of 3; not tried on Linux, where the CI jobs run.
  */
 export function isOwnDeviceCrossSigned(
   response: unknown,
@@ -116,7 +120,7 @@ export function isOwnDeviceCrossSigned(
 
 interface CrossSigningKey {
   readonly object: Readonly<Record<string, unknown>>;
-  /** The first Ed25519 key of `keys` in key-id order, as `get_first_key_and_id` takes it. */
+  /** The key's one entry in `keys`. */
   readonly keyId: string;
   readonly key: string;
 }
@@ -134,21 +138,18 @@ function crossSigningKey(
   if (!Array.isArray(usages) || usages.length !== 1 || usages[0] !== usage) {
     return undefined;
   }
-  const keys = value.keys;
-  if (!isObject(keys)) {
+  if (!isObject(value.keys)) {
     return undefined;
   }
-  const ed25519 = Object.keys(keys)
-    .filter((id) => id.startsWith("ed25519:"))
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  // SigningKey::from_parts: an Ed25519 key that is no key makes the whole key unreadable.
-  if (ed25519.some((id) => !isEd25519Key(keys[id]))) {
+  // ensure_single_key: whatever the kind of a second key, the whole cross-signing key is refused.
+  const [only, ...more] = Object.entries(value.keys);
+  if (only === undefined || more.length > 0) {
     return undefined;
   }
-  const first = ed25519[0];
-  return first === undefined
-    ? undefined
-    : { object: value, keyId: first, key: keys[first] as string };
+  const [keyId, key] = only;
+  return keyId.startsWith("ed25519:") && isEd25519Key(key)
+    ? { object: value, keyId, key: key as string }
+    : undefined;
 }
 
 /** `verify_signature`: `signer`'s signature over `value`, under its owner and key id. */

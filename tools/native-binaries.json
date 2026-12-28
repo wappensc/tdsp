@@ -1,10 +1,10 @@
 {
   "@matrix-org/matrix-sdk-crypto-nodejs": {
     "importer": "bridges/matrix-bridge",
-    "version": "0.7.0",
+    "version": "0.8.0",
     "sha256": {
-      "matrix-sdk-crypto.darwin-arm64.node": "84a805e11ab5cf65fdac62ae0841b6f898e5637dd25ec922d0be349ba570cee4",
-      "matrix-sdk-crypto.linux-x64-gnu.node": "5a880046c21d6e6997acda6b999e1bc07b0400ceb90be06554fefff6dfe45249"
+      "matrix-sdk-crypto.darwin-arm64.node": "99146d1015a98ed60059cab5e21b2bb34fea1089e6af609df77afc203f339e0c",
+      "matrix-sdk-crypto.linux-x64-gnu.node": "83ca0db92e7671000aa412f7987f0ddf526a71d53e584aa74c2d212ed6fea744"
     }
   }
 }
