@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import {
   type Delivery,
   deliveriesAfter,
@@ -14,6 +14,7 @@ import type { BindStoreData } from "./bind-store.ts";
 import { MatrixApiError } from "./matrix-api.ts";
 import {
   createServer,
+  cryptoStorePathFor,
   type MatrixRoomReader,
   type MatrixRoomWriter,
   type RoomSummary,
@@ -795,5 +796,32 @@ describe("matrix-bridge with no account provisioned (BRG-1)", () => {
     const unknown = await fetch(`${baseUrl}/nonexistent`);
     expect(unknown.status).toBe(404);
     await unknown.text();
+  });
+});
+
+describe("the crypto store's directory is next to the bind store, never inside it", () => {
+  it.each([
+    ["a relative path", "./credentials/tdsp-channels.json", posix, "credentials/crypto"],
+    ["an absolute path", "/srv/bridge/tdsp-channels.json", posix, "/srv/bridge/crypto"],
+    ["a bare file name", "tdsp-channels.json", posix, "crypto"],
+    [
+      "a Windows path",
+      "C:\\Users\\test\\bridge\\tdsp-channels.json",
+      win32,
+      "C:\\Users\\test\\bridge\\crypto",
+    ],
+    [
+      "a Windows path written with slashes",
+      "C:/Users/test/bridge/tdsp-channels.json",
+      win32,
+      "C:\\Users\\test\\bridge\\crypto",
+    ],
+  ])("for %s", (_name, bindStorePath, path, expected) => {
+    expect(cryptoStorePathFor(bindStorePath, path)).toBe(expected);
+  });
+
+  it("uses this platform's own paths by default", () => {
+    const dir = join(tmpdir(), "bridge");
+    expect(cryptoStorePathFor(join(dir, "tdsp-channels.json"))).toBe(join(dir, "crypto"));
   });
 });

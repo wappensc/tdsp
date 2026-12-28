@@ -20,6 +20,13 @@ parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wa
   A poll whose IMAP search loses the connection now fails, as a poll whose connection
   cannot be opened already did, instead of reading no mail for that poll.
 
+### Fixed
+
+- The Matrix bridge creates its crypto store next to the file `MATRIX_BIND_STORE_PATH` names
+  also when that path has no `/`: a bare file name, or a Windows path with backslashes. It
+  created the store at `<that file>/crypto`, so the bind store could not be written and every
+  `POST /bind` answered `502` (#190).
+
 ## v2.0.1 — 2026-12-05 · implements TDSP 2.0
 
 `checkPolicy` in `tools/netcheck.ts` now requires a `packages` list in `network-policy.json`
