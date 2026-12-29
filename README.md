@@ -141,6 +141,8 @@ pointed at a running bridge. Each bridge is started with
 (see the top of its `src/index.ts`); [docs/testing.md](docs/testing.md) walks through
 setting up two Signal bridges and two email bridges, and lists what you have to provide
 yourself for that: real accounts, and a `TDSP_ROOT` variable pointing at your checkout.
+An email bridge that uses a mail server on its own machine has one known limitation:
+[docs/email-local-mail-server.md](docs/email-local-mail-server.md).
 
 ## Design constraints
 
