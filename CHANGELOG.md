@@ -12,6 +12,14 @@ options of the packages, to what the bridges offer, and to behaviour an applicat
 notice. Not listed: refactorings, tests and CI changes that change none of that. Numbers in
 parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wappensc/tdsp).
 
+## Unreleased
+
+### Fixed
+
+- A change made while `flush()` waited for the floor could be reported as dropped though it went
+  out, which left `hasUndistributedChanges` true until the next `resync()`; or what `flush()` left
+  waiting went out before the floor had passed, beside a send still under way (SND-2, #206).
+
 ## v2.1.0 — 2026-12-29 · implements TDSP 2.1
 
 Update a running Matrix or email bridge, whether or not you use what is new in TDSP 2.1: this

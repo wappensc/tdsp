@@ -1888,6 +1888,95 @@ describe("SendScheduler flush and stop", () => {
     expect(h.scheduler.hasPending).toBe(false);
   });
 
+  describe("a change made while flush() waits for the floor arms a timer, which the send of flush() ends (SND-2, SND-8)", () => {
+    const FLOOR = 400;
+
+    /** A scheduler whose floor runs from a message at T0, and whose sends take `sendMs`. */
+    async function slowSender(sendMs: number, policy: Partial<SyncPolicy> = {}) {
+      const writer = typist();
+      const sent: Uint8Array[] = [];
+      const times: number[] = [];
+      const dropped: unknown[] = [];
+      const running = { now: 0, most: 0 };
+      const scheduler = new SendScheduler({
+        quietMs: 100,
+        policy: resolveSyncPolicy({ minIntervalMs: FLOOR, ...policy }),
+        send: async (update) => {
+          times.push(Date.now() - T0);
+          running.now += 1;
+          running.most = Math.max(running.most, running.now);
+          await new Promise((resolve) => setTimeout(resolve, sendMs));
+          running.now -= 1;
+          sent.push(update);
+        },
+        classify: () => ({ retryable: true }),
+        onDropped: (error) => dropped.push(error),
+      });
+      await scheduler.submit(async () => {});
+      const edit = (chars = 1, roots: readonly string[] = ["content"]) =>
+        scheduler.enqueue(writer.paste(chars), chars, new Set(roots));
+      return { scheduler, sent, times, dropped, running, edit };
+    }
+
+    it("reports nothing as dropped when flush() took the change along and its send outlasts the quiet time", async () => {
+      const h = await slowSender(200);
+      h.edit();
+      const flushing = h.scheduler.flush();
+      await vi.advanceTimersByTimeAsync(FLOOR - 50);
+      h.edit(); // its quiet time ends 50 ms into the send
+      await vi.advanceTimersByTimeAsync(5_000);
+      await flushing;
+      expect(h.dropped).toEqual([]);
+      expect(h.scheduler.droppedCount).toBe(0);
+      expect(h.times).toEqual([FLOOR]);
+      expect(receive(h.sent)).toBe("PP");
+    });
+
+    it("nor when the change reached maxChars, so that its timer is due with the floor", async () => {
+      const h = await slowSender(5, { maxChars: 10 });
+      h.edit();
+      const flushing = h.scheduler.flush();
+      await vi.advanceTimersByTimeAsync(FLOOR - 50);
+      h.edit(10);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await flushing;
+      expect(h.dropped).toEqual([]);
+      expect(h.times).toEqual([FLOOR]);
+      expect(receive(h.sent)).toBe("P".repeat(11));
+    });
+
+    it("sends what flush() could not take along a floor later, not when that timer was due", async () => {
+      const h = await slowSender(200);
+      h.edit();
+      const flushing = h.scheduler.flush();
+      await vi.advanceTimersByTimeAsync(FLOOR - 50);
+      h.edit(1, ["com.example.comments/1"]); // another top-level type: a message of its own (LAY-7)
+      await vi.advanceTimersByTimeAsync(5_000);
+      await flushing;
+      expect(h.dropped).toEqual([]);
+      expect(h.times).toEqual([FLOOR, 2 * FLOOR]);
+      expect(h.running.most).toBe(1);
+      expect(receive(h.sent)).toBe("PP");
+    });
+
+    it("keeps the floor after a submitted message flush() sent first, too", async () => {
+      const h = await slowSender(5);
+      const submittedAt: number[] = [];
+      void h.scheduler.submit(async () => {
+        submittedAt.push(Date.now() - T0);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      });
+      const flushing = h.scheduler.flush();
+      await vi.advanceTimersByTimeAsync(FLOOR - 50);
+      h.edit(); // due 50 ms into the submitted message's send
+      await vi.advanceTimersByTimeAsync(5_000);
+      await flushing;
+      expect(submittedAt).toEqual([FLOOR]);
+      expect(h.times).toEqual([2 * FLOOR]);
+      expect(h.dropped).toEqual([]);
+    });
+  });
+
   it("stop() cancels every timer and abandons what is pending", async () => {
     const h = harness({ quietMs: 500 });
     h.type("a");
