@@ -95,24 +95,36 @@ function identity() {
 }
 type Identity = ReturnType<typeof identity>;
 
-/** `value` with a second, valid Ed25519 key, signed again by `signer` if one is given. */
-function withSecondKey(userId: string, usage: string, own: Pair, signer?: Pair): Keys {
-  const more = keyPair();
+/** A second, valid Ed25519 key, as a member of `keys`. */
+function anotherKey(): Record<string, string> {
+  const { publicKey } = keyPair();
+  return { [`ed25519:${publicKey}`]: publicKey };
+}
+
+/** A cross-signing key with `second` beside its own key, signed by `signer` if one is given. */
+function withSecondKey(
+  userId: string,
+  usage: string,
+  own: Pair,
+  signer?: Pair,
+  second: Record<string, string> = anotherKey(),
+): Keys {
   const key = crossSigningKey(userId, usage, own);
-  const two = {
-    ...key,
-    keys: { ...(key.keys as Keys), [`ed25519:${more.publicKey}`]: more.publicKey },
-  };
+  const two = { ...key, keys: { ...(key.keys as Keys), ...second } };
   return signer === undefined ? two : signedBy(two, userId, signer);
 }
 
 /**
  * The bridge's crypto machine against a homeserver that lists its own device as `answer` says,
- * given the keys the device uploaded. `answer` can be replaced while it runs.
+ * given the keys the device uploaded. `answer` can be replaced while it runs. With `before`, the
+ * bridge started again on the store of an earlier one, which has uploaded its keys already.
  */
-async function bridge(answer: (deviceKeys: Keys) => unknown) {
+async function bridge(
+  answer: (deviceKeys: Keys) => unknown,
+  before?: { readonly store: string; readonly deviceKeys: () => Keys | undefined },
+) {
   const server = { answer };
-  let deviceKeys: Keys | undefined;
+  let deviceKeys = before?.deviceKeys();
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const body = init?.body === undefined ? undefined : JSON.parse(String(init.body));
@@ -129,7 +141,7 @@ async function bridge(answer: (deviceKeys: Keys) => unknown) {
     if (url.includes("/sendToDevice/")) return Response.json({});
     return new Response("unexpected", { status: 500 });
   });
-  const store = mkdtempSync(join(tmpdir(), "own-device-gate-"));
+  const store = before?.store ?? mkdtempSync(join(tmpdir(), "own-device-gate-"));
   const crypto = await createCryptoMachine(
     { homeserverUrl: "http://homeserver.test", accessToken: "t" },
     store,
@@ -137,6 +149,8 @@ async function bridge(answer: (deviceKeys: Keys) => unknown) {
   return {
     server,
     crypto,
+    store,
+    deviceKeys: () => deviceKeys,
     send: () => crypto.ensureRoomKeyShared(ROOM, [USER]),
     end: () => {
       crypto.close();
@@ -149,7 +163,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** Each: what the homeserver answers for the account `id` whose device keys are `device`. */
+/**
+ * Each: what the homeserver answers for the account `id` whose device keys are `device`. Not here:
+ * keys that name another device and are signed by this one, which only the machine itself could sign.
+ */
 const BROKEN: ReadonlyArray<readonly [string, (id: Identity, device: Keys) => unknown]> = [
   [
     "the self-signing key signed by another key, not the master key",
@@ -185,6 +202,87 @@ const BROKEN: ReadonlyArray<readonly [string, (id: Identity, device: Keys) => un
     (id, device) => ({
       ...id.answer(signedBy(device, USER, id.ssk)),
       self_signing_keys: { [USER]: withSecondKey(USER, "self_signing", id.ssk, id.master) },
+    }),
+  ],
+  [
+    "the user-signing key not signed by the master key",
+    (id, device) => ({
+      ...id.answer(signedBy(device, USER, id.ssk)),
+      user_signing_keys: { [USER]: crossSigningKey(USER, "user_signing", id.usk, keyPair()) },
+    }),
+  ],
+  [
+    "the self-signing key with a second usage",
+    (id, device) => ({
+      ...id.answer(signedBy(device, USER, id.ssk)),
+      self_signing_keys: {
+        [USER]: signedBy(
+          {
+            ...crossSigningKey(USER, "self_signing", id.ssk),
+            usage: ["self_signing", "user_signing"],
+          },
+          USER,
+          id.master,
+        ),
+      },
+    }),
+  ],
+  [
+    "the device's keys without the device's own signature",
+    (id, { signatures: _own, ...device }) => id.answer(signedBy(device, USER, id.ssk)),
+  ],
+  [
+    "the device's keys publishing another key, signed by it",
+    (id, { signatures: _own, ...device }) => {
+      const foreign = keyPair();
+      const published = {
+        ...device,
+        keys: { ...(device.keys as Keys), [`ed25519:${DEVICE}`]: foreign.publicKey },
+      };
+      const signatures = { [USER]: { [`ed25519:${DEVICE}`]: foreign.signJson(published) } };
+      return id.answer(signedBy({ ...published, signatures }, USER, id.ssk));
+    },
+  ],
+  [
+    "a self-signing key of another user, signed by the master key",
+    (id, device) => ({
+      ...id.answer(signedBy(device, USER, id.ssk)),
+      self_signing_keys: {
+        [USER]: signedBy(
+          crossSigningKey("@bob:example.org", "self_signing", id.ssk),
+          USER,
+          id.master,
+        ),
+      },
+    }),
+  ],
+  [
+    "a self-signing key with a second Ed25519 key that is no key",
+    (id, device) => ({
+      ...id.answer(signedBy(device, USER, id.ssk)),
+      self_signing_keys: {
+        [USER]: withSecondKey(USER, "self_signing", id.ssk, id.master, {
+          "ed25519:~bad": "bm90IGEga2V5",
+        }),
+      },
+    }),
+  ],
+  [
+    "a user-signing key with a second key, signed by the master key",
+    (id, device) => ({
+      ...id.answer(signedBy(device, USER, id.ssk)),
+      user_signing_keys: { [USER]: withSecondKey(USER, "user_signing", id.usk, id.master) },
+    }),
+  ],
+  [
+    "a master key with a second key of another kind",
+    (id, device) => ({
+      ...id.answer(signedBy(device, USER, id.ssk)),
+      master_keys: {
+        [USER]: withSecondKey(USER, "master", id.master, undefined, {
+          "org.example.kind:1": "abc",
+        }),
+      },
     }),
   ],
   [
@@ -229,6 +327,39 @@ describe("the bridge sends only from a device its account's identity signed (MTX
       await expect(own.send()).rejects.toBeInstanceOf(OwnDeviceUnsignedError);
     } finally {
       own.end();
+    }
+  });
+});
+
+describe("the bridge judges by what the homeserver answers now, not by its store alone (MTX-4)", () => {
+  it("sends once the homeserver lists the device as signed, with no /sync in between", async () => {
+    const id = identity();
+    const own = await bridge((device) => id.answer(device));
+    try {
+      await expect(own.send()).rejects.toBeInstanceOf(OwnDeviceUnsignedError);
+      own.server.answer = (device) => id.answer(signedBy(device, USER, id.ssk));
+      await own.send();
+    } finally {
+      own.end();
+    }
+  });
+
+  it("does not send after a restart on the same store when the homeserver lists the device unsigned", async () => {
+    const id = identity();
+    const first = await bridge((device) => id.answer(signedBy(device, USER, id.ssk)));
+    try {
+      await first.send(); // signed, and stored as signed
+    } catch (error) {
+      first.end();
+      throw error;
+    }
+    first.crypto.close();
+    const again = await bridge((device) => id.answer(device), first);
+    try {
+      expect(again.deviceKeys()).toBeDefined();
+      await expect(again.send()).rejects.toBeInstanceOf(OwnDeviceUnsignedError);
+    } finally {
+      again.end();
     }
   });
 });
