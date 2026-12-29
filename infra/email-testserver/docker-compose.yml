@@ -11,7 +11,7 @@
 # is what Dependabot reads to propose the next release (.github/dependabot.yml).
 services:
   greenmail:
-    image: greenmail/standalone:2.1.15@sha256:309ba544ea482e5d4265d09921cdab07c8dad2cc4481d715c9b8ff5d3f0a149f
+    image: greenmail/standalone:2.1.17@sha256:5ea864820ea8f3ab478c816690ca5c7aded46f57d063100daf28a74ec785f103
     container_name: tdsp-email-testserver
     restart: unless-stopped
     # On 127.0.0.1 only: without a host address Docker listens on every interface of the host,
@@ -20,9 +20,14 @@ services:
       - "127.0.0.1:13025:3025" # SMTP — infra/email-testserver/config.ts's SMTP_PORT
       - "127.0.0.1:13143:3143" # IMAP — infra/email-testserver/config.ts's IMAP_PORT
       - "127.0.0.1:18080:8080" # Greenmail's own REST/Swagger admin server — used here only as a liveness signal (health.ts)
+    # STARTTLS off: Greenmail offers it by default since 2.1.16, with a self-signed certificate.
+    # nodemailer upgrades whenever a server offers it, also on loopback, and the bridge verifies
+    # every certificate, with no setting to relax that (bridges/email-bridge/src/tls-policy.ts).
+    # The switch works from 2.1.17 on.
     environment:
       GREENMAIL_OPTS: >-
         -Dgreenmail.setup.test.smtp
         -Dgreenmail.setup.test.imap
+        -Dgreenmail.setup.starttlsenabled=false
         -Dgreenmail.hostname=0.0.0.0
         -Dgreenmail.users=alice:tdsp-test-account-password@example.org,bob:tdsp-test-account-password@example.org
