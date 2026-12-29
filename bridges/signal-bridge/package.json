@@ -1,6 +1,6 @@
 {
   "name": "@tdsp/signal-bridge",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "TDSP bridge for Signal, running signal-cli as a separate program.",
   "license": "MIT",
   "private": true,

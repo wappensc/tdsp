@@ -12,7 +12,16 @@ options of the packages, to what the bridges offer, and to behaviour an applicat
 notice. Not listed: refactorings, tests and CI changes that change none of that. Numbers in
 parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wappensc/tdsp).
 
-## Unreleased
+## v2.2.0 — 2026-12-30 · implements TDSP 2.1
+
+An application whose documents carry pictures or other large content should read "Added": it can
+now open a document again without sending the whole of it (#205). "Fixed" is a reason to update
+for every application that calls `flush()` (#206). Who runs a Matrix bridge finds one change of
+its behaviour under "Changed" (#207).
+
+New exports and one new option of `join()` are why this is a minor release; what an application
+uses today works as before. The specification, the wire and persisted engine state are as in
+v2.1.0, so devices with either version work together.
 
 ### Added
 
