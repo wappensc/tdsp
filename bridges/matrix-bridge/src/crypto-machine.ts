@@ -18,7 +18,6 @@ import {
   uploadKeys,
   whoami,
 } from "./matrix-api.ts";
-import { isOwnDeviceCrossSigned } from "./own-device-signature.ts";
 
 /**
  * `ShieldColor.None` of `@matrix-org/matrix-sdk-crypto-nodejs`, whose `.d.ts` declares it as an
@@ -215,21 +214,22 @@ export async function createCryptoMachine(
   }
 
   /**
-   * Whether this device is signed by its account's identity, as the homeserver lists it now
-   * (MTX-4). Checked by `isOwnDeviceCrossSigned`, not by the library's `getDevice()`, whose
-   * `Device` aborts the process on exit (own-device-signature.ts says why). Once signed, it is
-   * asked again only after a /sync reports a change of the account's own devices; until then,
-   * at every send, so a device a person has just confirmed sends at once.
+   * Whether this device is signed by its account's identity (MTX-4), as the library's
+   * `Device.isCrossSignedByOwner()` answers after a fresh query. The library stores only keys
+   * that verify: an answer whose keys do not, or that leaves them out, changes
+   * nothing, and a device signed before stays signed; an answer in which the device lacks the
+   * signature, or a new identity that did not sign it, ends that. Once signed, it is asked again
+   * only after a /sync reports a change of the account's own devices; until then, at every send,
+   * so a device a person has just confirmed sends at once.
    */
   let ownSignedSinceLastChange = false;
   async function ownDeviceSigned(): Promise<boolean> {
     if (ownSignedSinceLastChange) {
       return true;
     }
-    const response: unknown = JSON.parse(
-      await queryKeys(config, JSON.stringify({ device_keys: { [userId]: [deviceId] } })),
-    );
-    ownSignedSinceLastChange = isOwnDeviceCrossSigned(response, { userId, deviceId, ed25519 });
+    await queryDevicesOf([userId]);
+    const device = await machine.getDevice(new UserId(userId), new DeviceId(deviceId));
+    ownSignedSinceLastChange = device?.isCrossSignedByOwner() === true;
     return ownSignedSinceLastChange;
   }
 

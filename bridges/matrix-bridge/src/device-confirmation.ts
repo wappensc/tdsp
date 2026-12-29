@@ -131,7 +131,7 @@ export function signJson(seed: Uint8Array, value: Readonly<Record<string, unknow
  * over its canonical JSON without `signatures` and `unsigned`. A value canonical JSON cannot
  * hold, a missing or malformed signature or key: not signed.
  */
-export function hasValidSignature(
+function hasValidSignature(
   value: Readonly<Record<string, unknown>>,
   userId: string,
   keyId: string,

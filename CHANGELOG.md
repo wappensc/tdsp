@@ -14,6 +14,14 @@ parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wa
 
 ## Unreleased
 
+### Changed
+
+- The Matrix bridge asks its crypto library whether its own device is signed (MTX-4) instead of
+  checking it itself (#207). One thing differs: once the device was found signed, an answer of the
+  homeserver that lacks the account's keys, or holds keys that do not verify, no longer stops the
+  bridge from sending into an encrypted room. A missing signature, or a new identity of the
+  account that did not sign the device, still does.
+
 ### Fixed
 
 - A change made while `flush()` waited for the floor could be reported as dropped though it went
