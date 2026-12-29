@@ -737,6 +737,18 @@ export class SendScheduler {
   }
 
   /**
+   * A send begins: the floor counts from now (SND-2). Returns which one it is, counted from 1.
+   * A timer still armed was armed before it, by a change made while `flush()` waited for the floor:
+   * it knows nothing of this send, so it would find its change gone, or send what is left before
+   * the floor. The end of the send arms it again for what is still pending.
+   */
+  #beginSend(): number {
+    this.#clearTimer();
+    this.#lastSendAt = this.#now();
+    return ++this.#sendsStarted;
+  }
+
+  /**
    * Sends the first submitted message. Its outcome goes to whoever submitted it, never to
    * `onDropped`: a success or a failure it settles with, or — for one submitted with `retry`
    * that failed in a way worth retrying — nothing yet, since it is kept at the front for
@@ -747,8 +759,7 @@ export class SendScheduler {
     if (entry === undefined) {
       return undefined;
     }
-    this.#lastSendAt = this.#now();
-    const started = ++this.#sendsStarted;
+    const started = this.#beginSend();
     const settled = this.#sendUnderWay(entry.retry, entry.phase !== undefined);
     let outcome: { error: unknown; kept: boolean } | undefined;
     let running: Promise<unknown>;
@@ -889,8 +900,7 @@ export class SendScheduler {
       this.#onStatusChange?.();
       return { error, dropped: true };
     }
-    this.#lastSendAt = this.#now();
-    const started = ++this.#sendsStarted;
+    const started = this.#beginSend();
     // An edit, a piece of one or of an answer: each is kept for a retry (SND-6, SND-17); an edit or a
     // piece of this client's own is its own.
     const settled = this.#sendUnderWay(true, outgoing.kind === "update" || outgoing.entry.own);
