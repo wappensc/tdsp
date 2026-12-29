@@ -14,6 +14,16 @@ parentheses are pull requests or issues of [wappensc/tdsp](https://github.com/wa
 
 ## Unreleased
 
+### Added
+
+- `DocumentEngine.distributed` says how much of the document the transport has accepted
+  (`DistributedMark`). An application that persists it with the content and gives it back as
+  `restore.distributed` spares the whole document at each start: the engine sends only what is
+  beyond it, and nothing where all went out. Without it everything stays as it was. With it, a
+  start no longer brings the others a message the messenger accepted and then lost; reports and
+  requests do, as while an engine runs (SND-8, SND-21, #205).
+- `@tdsp/reconciliation` exports `observeChanging()` (#205).
+
 ### Changed
 
 - The Matrix bridge asks its crypto library whether its own device is signed (MTX-4) instead of

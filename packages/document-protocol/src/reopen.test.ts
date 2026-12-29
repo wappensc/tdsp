@@ -22,7 +22,7 @@ import {
  * Opening a document again after its device's last change was lost (SPECIFICATION.md SND-11, SND-27,
  * SND-28, RSY-1, CTL-13, §10.6): a start is an occasion to heal that loss in three cases only — the
  * report was still owed, and goes from what the application persisted; the device may still write, and
- * sends the content it restored; or it was away longer than RSY-1's absence, and its start request
+ * sends the content it restored — not where the application says that all of it went out —; or it was away longer than RSY-1's absence, and its start request
  * shows what it holds. A report the transport accepted is owed no more, also where it was lost on its
  * way afterwards: a device that may no longer write, opened again soon, sends nothing that shows it.
  * Bob's device here persists what an application persists — control state, content, cursor, instance,
@@ -210,7 +210,15 @@ async function lastChangeLost(fate: Fate) {
   }
   expect(getPlainText(alice.fragment)).toBe("Plan");
   expect(alice.syncHealth.suspicions).toStrictEqual([]);
-  return { net, alice, owed, controlState: controlState as PersistedControlState, restore };
+  const { distributed } = bob;
+  return {
+    net,
+    alice,
+    owed,
+    controlState: controlState as PersistedControlState,
+    restore,
+    distributed,
+  };
 }
 
 /** What Alice decides while Bob's device is away: nothing, Bob reads only, or the close. */
@@ -266,6 +274,19 @@ describe("a report the transport accepted, then lost on its way, is owed no more
     expect(lost.net.sent("b2", "heartbeat", since)).toStrictEqual([]);
     expect(lost.net.sent("b2", "edit", since).length).toBeGreaterThan(0);
     expect(getPlainText(lost.alice.fragment)).toBe("Plan!");
+  });
+
+  it("with the write right and the mark of what the transport accepted, it sends nothing as it opens again: Alice holds the change once Bob writes again (restore.distributed, LOS-4)", async () => {
+    const lost = await lastChangeLost("lost");
+    const restore = { ...lost.restore, distributed: lost.distributed };
+    const { bob, since } = await reopen({ ...lost, restore }, "nothing", MINUTE);
+    for (const kind of ["edit", "heartbeat", "resync-request"] as const) {
+      expect(lost.net.sent("b2", kind, since), kind).toStrictEqual([]);
+    }
+    expect(getPlainText(lost.alice.fragment)).toBe("Plan");
+    bob.edit((fragment) => insertPlainText(fragment, 5, "?"));
+    await run(3 * MINUTE, [lost.alice, bob]);
+    expect(getPlainText(lost.alice.fragment)).toBe("Plan!?");
   });
 
   for (const meanwhile of ["read-only", "closed"] as const) {

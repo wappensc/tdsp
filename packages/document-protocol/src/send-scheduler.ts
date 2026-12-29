@@ -298,6 +298,8 @@ export class SendScheduler {
   // message submitted with a phase: until each went, was refused for good or failed, its phase may go
   // on, so the report waits for it (SND-11).
   #ownUnderWay = 0;
+  // Of those, the changes to the document, whole or a piece of one (`holdsChange`).
+  #changesUnderWay = 0;
   // Whoever waits for an owed report to go (`reportNow`).
   #reportWaiters: (() => void)[] = [];
   // A message of this client's own under way now, if any: a final flush waits for it, which may go on
@@ -336,6 +338,7 @@ export class SendScheduler {
   #timerDueAt: number | null = null;
   #stopped = false;
   #droppedCount = 0;
+  #refusedThrough = 0;
   // Every time above is on a clock that never runs back (`SteadyClock`, §1.6): a floor, a quiet time
   // or a back-off is a span of time (SND-2, SND-7); on a wall clock set back an hour, each would hold
   // a message for that hour.
@@ -360,6 +363,26 @@ export class SendScheduler {
    */
   get droppedCount(): number {
     return this.#droppedCount;
+  }
+
+  /**
+   * `droppedCount` as of the last change refused for good — by the transport, or by this engine —,
+   * and not merely given up because the scheduler ends (`flush({ final: true })`).
+   */
+  get refusedThrough(): number {
+    return this.#refusedThrough;
+  }
+
+  /**
+   * Whether a change of this client's own is unsettled — waits, or is under way, whole or in pieces —:
+   * neither accepted by the transport yet nor dropped. A send of the whole state is none (SND-11).
+   */
+  get holdsChange(): boolean {
+    return (
+      this.#updates.length > 0 ||
+      this.#changesUnderWay > 0 ||
+      this.#outbox.some((entry) => entry.phase)
+    );
   }
 
   /** Whether a change is waiting to be sent — not whether a send is in flight (see `DocumentEngine.hasPendingChanges`). */
@@ -439,6 +462,7 @@ export class SendScheduler {
    */
   refuse(error: unknown): void {
     this.#droppedCount += 1;
+    this.#refusedThrough = this.#droppedCount;
     this.#onStatusChange?.();
     this.#onDropped(error);
   }
@@ -890,6 +914,7 @@ export class SendScheduler {
       // under way (SND-7, SND-10).
       this.#updates = this.#updates.slice(1);
       this.#droppedCount += 1;
+      this.#refusedThrough = this.#droppedCount;
       if (!this.#keepsAny()) {
         this.#endFailureStreak();
       }
@@ -903,7 +928,11 @@ export class SendScheduler {
     const started = this.#beginSend();
     // An edit, a piece of one or of an answer: each is kept for a retry (SND-6, SND-17); an edit or a
     // piece of this client's own is its own.
-    const settled = this.#sendUnderWay(true, outgoing.kind === "update" || outgoing.entry.own);
+    const settled = this.#sendUnderWay(
+      true,
+      outgoing.kind === "update" || outgoing.entry.own,
+      outgoing.kind === "update" || outgoing.entry.phase,
+    );
     let sending: Promise<void>;
     try {
       sending =
@@ -1310,6 +1339,9 @@ export class SendScheduler {
       const own = outgoing.kind === "update" || outgoing.entry.own;
       if (own) {
         this.#droppedCount += 1;
+        if (!failure.retryable) {
+          this.#refusedThrough = this.#droppedCount;
+        }
       }
       this.#endFailureStreakAfter(started);
       this.#reschedule();
@@ -1373,20 +1405,24 @@ export class SendScheduler {
 
   /**
    * Counts a send as under way — among those of messages kept for a retry, if `kept`, and among those of
-   * this client's own, if `own` — until the function it returns is called, as the send settles: once,
+   * this client's own, if `own`, and of its changes, if `change` — until the
+   * function it returns is called, as the send settles: once,
    * however often it is called.
    */
-  #sendUnderWay(kept: boolean, own: boolean): () => void {
+  #sendUnderWay(kept: boolean, own: boolean, change = false): () => void {
     const keptCount = kept ? 1 : 0;
     const ownCount = own ? 1 : 0;
+    const changeCount = change ? 1 : 0;
     this.#keptUnderWay += keptCount;
     this.#ownUnderWay += ownCount;
+    this.#changesUnderWay += changeCount;
     let underWay = true;
     return () => {
       if (underWay) {
         underWay = false;
         this.#keptUnderWay -= keptCount;
         this.#ownUnderWay -= ownCount;
+        this.#changesUnderWay -= changeCount;
       }
     };
   }
