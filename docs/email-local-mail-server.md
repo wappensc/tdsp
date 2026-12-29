@@ -10,10 +10,13 @@ read_when:
 # Email bridge with a mail server on the same machine
 
 **A known limitation:** the email bridge cannot send through a mail server on its own machine
-that offers STARTTLS with a self-signed certificate. Reading mail from the same server works.
+that offers STARTTLS with a self-signed certificate. Reading mail from the same server works
+with `IMAP_SECURE=false`.
 
 This concerns a server reached as `localhost`, `127.0.0.0/8` or `::1`, with
-`SMTP_SECURE=false`. Any other host needs TLS with a valid certificate in any case
+`SMTP_SECURE=false`. With TLS from the first byte (`SMTP_SECURE=true`, or `IMAP_SECURE=true`,
+which is the default) a self-signed certificate is refused for sending and for reading alike.
+Any other host needs TLS with a valid certificate in any case
 (bindings/email.md EML-7).
 
 ## How to recognise it
