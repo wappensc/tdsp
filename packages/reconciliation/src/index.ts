@@ -111,6 +111,25 @@ export function observeUpdates(
 }
 
 /**
+ * Subscribes to when `doc` begins to change and when it is done: `onBegin` before a transaction,
+ * `onEnd` once it, every transaction an observer made meanwhile and all their `observeUpdates`
+ * listeners are through. Between the two `doc` can hold a change no listener has been told of yet.
+ * Returns an unsubscribe function.
+ */
+export function observeChanging(
+  doc: ReconciledDocument,
+  onBegin: () => void,
+  onEnd: () => void,
+): () => void {
+  doc.on("beforeAllTransactions", onBegin);
+  doc.on("afterAllTransactions", onEnd);
+  return () => {
+    doc.off("beforeAllTransactions", onBegin);
+    doc.off("afterAllTransactions", onEnd);
+  };
+}
+
+/**
  * The names of the top-level shared types a transaction changed: every changed type leads, through
  * its items' parents, to one of them (verified for inserts, deletions and formatting, nested types
  * and mixed transactions, in this package's tests).

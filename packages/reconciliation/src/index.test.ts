@@ -19,12 +19,42 @@ import {
   isUpdate,
   lacksUpdatesOf,
   mergeUpdates,
+  observeChanging,
+  observeFragment,
   observeUpdates,
   pendingBytes,
   pendingGapClients,
   updateClientIds,
 } from "./index";
 import { splitUpdate } from "./split";
+
+describe("when a document changes", () => {
+  it("begins before the change and ends after every listener was told, an observer's own change included", () => {
+    const doc = createDocument();
+    insertPlainText(getFragment(doc), 0, "Plan");
+    const log: string[] = [];
+    const text = () => getPlainText(getFragment(doc));
+    const stop = observeChanging(
+      doc,
+      () => log.push(`begin ${text()}`),
+      () => log.push(`end ${text()}`),
+    );
+    observeUpdates(doc, () => log.push("told"));
+    let added = false;
+    observeFragment(getFragment(doc), () => {
+      if (!added) {
+        added = true;
+        insertPlainText(getFragment(doc), 0, ">");
+      }
+    });
+    insertPlainText(getFragment(doc), 4, "!");
+    expect(log).toEqual(["begin Plan", "told", "told", "end >Plan!"]);
+    stop();
+    insertPlainText(getFragment(doc), 0, "x");
+    expect(log.at(-1)).toBe("told");
+    expect(log).toHaveLength(5);
+  });
+});
 
 describe("the top-level types a transaction changes", () => {
   it("names content, a layer, both, and a deletion in a nested type of a layer", () => {

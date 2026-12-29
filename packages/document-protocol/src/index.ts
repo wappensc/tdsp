@@ -15,6 +15,7 @@ import {
   AttributionTracker,
   changedRoots,
   getFragment,
+  observeChanging,
   observeUpdates,
   type ReconciledDocument,
   type ReconciledFragment,
@@ -474,6 +475,21 @@ export interface OwedReport {
 }
 
 /**
+ * How much of the document the transport has accepted (`DocumentEngine.distributed`), as an
+ * application persists it with the content and gives it back on the next start
+ * (`restore.distributed`). Opaque to the application, and of one document only.
+ */
+export interface DistributedMark {
+  /** The profile's state vector of what the transport has accepted, or others sent. */
+  readonly stateVector: Uint8Array;
+  /**
+   * The digest of what the replica had deleted, where nothing of its own was unsent: a state vector
+   * shows no deletion (LOS-12). Without it something was, and a start sends what lies beyond.
+   */
+  readonly deletions?: string;
+}
+
+/**
  * Whether this client has reason to think something is missing. Never a
  * claim that something *is*: every suspicion is a gap (LOS-25) that has lasted long enough to be
  * worth a person's attention, and each can have an innocent cause (a late message). What to do
@@ -819,8 +835,9 @@ export interface DocumentEngineOptions {
    * (`hasUndistributedChanges`, SPECIFICATION.md SND-8) until the engine has sent the whole
    * state once, as `resync()` does: right away for the creator, after the bootstrap for
    * anyone else (CTL-13), never while this client may not edit. One message per restart, the
-   * price of never losing such a change. Restoring changes what is shown, not what is
-   * permitted. The engine reads first, then asks as RSY-1 says: as a joiner while it is not
+   * price of never losing such a change — and the size of the document, unless `distributed` says
+   * how much of it went out. Restoring changes what is shown, not what is permitted. The engine
+   * reads first, then asks as RSY-1 says: as a joiner while it is not
    * bootstrapped, otherwise once, to all, only after more than 10 minutes away — `readAt` — or not
    * knowing how long, or holding a gap.
    *
@@ -846,6 +863,14 @@ export interface DocumentEngineOptions {
    * `owedReport` is `DocumentEngine.owedReport` as it stood when `state` was taken (SND-28): a report
    * this client owed and had not yet sent, with what it carries again. It goes as soon as the floor
    * permits, under this engine's new stream: what it carries went out before (SND-27).
+   *
+   * `distributed` is `DocumentEngine.distributed` as it stood when `state` was taken, or before:
+   * never a later one, whose changes `state` may lack. The engine then sends only what `state` holds
+   * beyond it, in place of the whole state, and nothing, with nothing undistributed, where that is
+   * nothing. What it gives up: the whole state sent at each start also brought the others a message
+   * the messenger had accepted and lost. That is then left to reports and requests, as it is while
+   * an engine runs (LOS-4, LOS-10). Without it, or with one the profile does not read, the whole
+   * state goes.
    */
   restore?: {
     readonly state: Uint8Array;
@@ -855,6 +880,7 @@ export interface DocumentEngineOptions {
     readonly readAt?: number;
     readonly rebound?: boolean;
     readonly owedReport?: OwedReport;
+    readonly distributed?: DistributedMark;
   };
 
   /**
@@ -1161,9 +1187,19 @@ export class DocumentEngine {
   readonly #outgoing: ReadonlyMap<ExtensionKind, OutgoingExtensions>;
   // `SendScheduler.droppedCount` as of the last `resync()` the transport accepted.
   #distributedThroughDrop = 0;
-  // Content restored on join that may hold changes nobody else has: sent whole once this
-  // client may edit (`restore`). Until then `#distributedThroughDrop` is below every count.
+  // Content restored on join that may hold changes nobody else has: sent once this client may
+  // edit, whole or, with `restore.distributed`, as `#restoredRest`, what lies beyond that. Until
+  // then `#distributedThroughDrop` is below every count.
   #restoredUnsent = false;
+  #restoredRest: Uint8Array | undefined;
+  // The state vector of what the transport had accepted when nothing of this client's own was last
+  // unsent, taken before each change (`distributed`); `undefined` where no such time is known.
+  #distributedVector: Uint8Array | undefined;
+  // Whether the document is changing: it may hold a change the scheduler has not been given yet.
+  #changing = false;
+  // The mark for all of the document as it was disposed of: nothing after it is observed.
+  #markAtDispose: DistributedMark | undefined;
+  readonly #unobserveChanging: () => void;
   // The clock every duration and deadline of this engine is measured on, one that never runs back
   // (SND-25): its scheduler, its resync gate and its loss detector share it, so their times compare.
   // Only CTL-45's control clock reads the wall clock, by its own rules, and so does a time across a
@@ -1348,6 +1384,21 @@ export class DocumentEngine {
       absenceMs: START_REQUEST_AFTER_MS,
     });
 
+    // Read before each change, while the document still is what the scheduler knows of: an edit of
+    // this client's then lies beyond it, whatever else it is applied with (`distributed`).
+    this.#distributedVector = this.#profile.encodeStateVector(this.document);
+    this.#unobserveChanging = observeChanging(
+      this.document,
+      () => {
+        if (this.#allDistributed()) {
+          this.#distributedVector = this.#profile.encodeStateVector(this.document);
+        }
+        this.#changing = true;
+      },
+      () => {
+        this.#changing = false;
+      },
+    );
     this.#unobserve = observeUpdates(this.document, (update, origin, transaction) => {
       this.#stateDigestCache = undefined;
       this.#stateDigestWithinCache.clear();
@@ -1473,6 +1524,7 @@ export class DocumentEngine {
       // Those invited hold an invitation to this document already: it stays, and its initial state
       // goes again whole, as restored content does (SND-20, LIF-5).
       client.#distributedThroughDrop = -1;
+      client.#distributedVector = undefined;
       client.#restoredUnsent = true;
       client.#sendRestoredOnce();
       return client;
@@ -1591,7 +1643,7 @@ export class DocumentEngine {
     // without a restore that says.
     let away: number | undefined;
     if (options.restore !== undefined) {
-      client.#startFromRestored(options.restore.attribution);
+      client.#startFromRestored(options.restore.attribution, options.restore.distributed);
       // A return (RSY-21): away longer than its transport keeps, or its document unbound meanwhile,
       // it may lack what members wrote then, which nothing shows until they write again. Its request
       // as it starts is the first of its return.
@@ -1732,7 +1784,9 @@ export class DocumentEngine {
    * Whether this client may hold content no other participant has (SPECIFICATION.md
    * SND-8, SND-10): a message of its own carrying content was dropped for good since the engine
    * started, or it started from restored content (`restore`), and no `resync()` has sent the
-   * whole state since — every part of it, when it is too large for one message. Dropping ends the send
+   * whole state since — every part of it, when it is too large for one message. With
+   * `restore.distributed`, restored content counts only where it holds more than that says went out,
+   * and until that has gone too. Dropping ends the send
    * job only — the change stays in this document, and every later change builds on it, so an
    * application must not show the document as synchronised while this is true (SND-21). `resync()`
    * is the repair: it sends the whole state, once whatever caused the refusal is fixed. Held in
@@ -1740,6 +1794,47 @@ export class DocumentEngine {
    */
   get hasUndistributedChanges(): boolean {
     return this.#scheduler.droppedCount > this.#distributedThroughDrop;
+  }
+
+  /**
+   * How much of this document the transport has accepted, for an application to persist with the
+   * content and give back as `restore.distributed`, so that a start sends only what is beyond it and
+   * not the whole document. It moves on only when nothing of this client's own is unsent: a change
+   * that waits, is under way or was never sent as this client closed lies beyond it (SND-6, SND-21).
+   * `undefined` after a change was refused for good, or after a start without it, until the whole
+   * state went out: nothing less than that repairs a dropped change (SND-8).
+   *
+   * Read it with the state, or before it, and not inside an observer of the document, where it stands
+   * at what was before the change being observed. It also moves when a send is accepted, which changes
+   * nothing in the document: an application that persists it on `onSendStatusChange` too spares the
+   * next start that change. After `dispose()` it moves on once the last change went out.
+   */
+  get distributed(): DistributedMark | undefined {
+    if (this.#markAtDispose !== undefined) {
+      return this.#allDistributed() ? this.#markAtDispose : this.#heldMark();
+    }
+    return this.#changing || !this.#allDistributed() ? this.#heldMark() : this.#markOfAll();
+  }
+
+  /** Whether the transport has accepted every change the scheduler was given. */
+  #allDistributed(): boolean {
+    return !this.hasUndistributedChanges && !this.#scheduler.holdsChange;
+  }
+
+  /** What was accepted before the first change now unsent, unless one was refused for good since. */
+  #heldMark(): DistributedMark | undefined {
+    return this.#distributedVector === undefined ||
+      this.#scheduler.refusedThrough > Math.max(this.#distributedThroughDrop, 0)
+      ? undefined
+      : { stateVector: this.#distributedVector };
+  }
+
+  /** All of the document as it is now. */
+  #markOfAll(): DistributedMark {
+    return {
+      stateVector: this.#profile.encodeStateVector(this.document),
+      deletions: this.#stateDigest(),
+    };
   }
 
   /**
@@ -2696,8 +2791,15 @@ export class DocumentEngine {
     }
   }
 
-  /** Attributes restored content and marks it undistributed until it has been sent whole (`restore`). */
-  #startFromRestored(attribution: AttributionSnapshot | undefined): void {
+  /**
+   * Attributes restored content and marks it undistributed until it has been sent (`restore`): whole,
+   * or what lies beyond `distributed`, taken now, before anything of others is read, so that none of
+   * theirs goes with it. Where nothing does, nothing is undistributed.
+   */
+  #startFromRestored(
+    attribution: AttributionSnapshot | undefined,
+    distributed: DistributedMark | undefined,
+  ): void {
     if (attribution !== undefined) {
       this.attribution.restore(attribution);
     } else {
@@ -2706,12 +2808,27 @@ export class DocumentEngine {
         this.attribution.recordInsert(0, length, null);
       }
     }
+    this.#distributedVector = undefined;
+    if (
+      distributed !== undefined &&
+      readerOf(this.#profile).isStateVector(distributed.stateVector)
+    ) {
+      this.#distributedVector = distributed.stateVector;
+      if (
+        distributed.deletions === this.#stateDigest() &&
+        !this.#profile.hasUpdatesSince(this.document, distributed.stateVector)
+      ) {
+        return;
+      }
+      this.#restoredRest = this.#profile.encodeStateSince(this.document, distributed.stateVector);
+    }
     this.#distributedThroughDrop = -1;
     this.#restoredUnsent = true;
   }
 
   /**
-   * Sends restored content whole, once, as soon as this client may edit (SND-8, CTL-13). Not
+   * Sends restored content, once, as soon as this client may edit (SND-8, CTL-13): whole, or what
+   * lies beyond `restore.distributed`. Not
    * awaited: a large document goes out over several permitted slots, and an attempt the transport
    * refuses for now is retried (`resync()`, SND-7). One refused for good — whole, or one of its
    * pieces — is reported here, once, since `resync()` tells only its caller, and the mark stays
@@ -2727,9 +2844,16 @@ export class DocumentEngine {
       return; // not yet, or not at all: the content stays marked undistributed
     }
     this.#restoredUnsent = false;
-    this.resync().catch((error: unknown) =>
-      this.#onError(this.#blameProfileFor(error), "broadcast"),
-    );
+    const rest = this.#restoredRest;
+    this.#restoredRest = undefined;
+    // What is beyond the mark repairs no change dropped since the start: only the whole state does.
+    const sending =
+      rest === undefined
+        ? this.resync()
+        : this.#sendState(rest).then(() => {
+            this.#distributedThroughDrop = Math.max(this.#distributedThroughDrop, 0);
+          });
+    sending.catch((error: unknown) => this.#onError(this.#blameProfileFor(error), "broadcast"));
   }
 
   /**
@@ -3176,7 +3300,12 @@ export class DocumentEngine {
     // of it has gone out — every piece, when it is too large for one message (SND-8). One dropped
     // meanwhile, a piece of this very message included, keeps the mark.
     const droppedSoFar = this.#scheduler.droppedCount;
-    const state = this.#profile.encodeState(this.document);
+    await this.#sendState(this.#profile.encodeState(this.document));
+    this.#distributedThroughDrop = Math.max(this.#distributedThroughDrop, droppedSoFar);
+  }
+
+  /** Sends `state`, the document's or what of it went out to no one, whole or in pieces. */
+  async #sendState(state: Uint8Array): Promise<void> {
     const whole = encodeEditFrame(this.documentId, state, this.#outgoing.get("edit"));
     await this.#sendFrames(
       this.#maxBytes === undefined || frameByteLength(whole) <= this.#maxBytes
@@ -3187,7 +3316,6 @@ export class DocumentEngine {
       // whole state is no change of its own: it begins no phase, and no report carries it (SND-11).
       { retry: true, own: true },
     );
-    this.#distributedThroughDrop = Math.max(this.#distributedThroughDrop, droppedSoFar);
   }
 
   /**
@@ -3687,6 +3815,8 @@ export class DocumentEngine {
    * (SND-28).
    */
   dispose(): void {
+    this.#markAtDispose ??= this.#changing ? this.#heldMark() : this.#markOfAll();
+    this.#unobserveChanging();
     this.#unobserve();
     this.#unobserveAttribution();
     this.#scheduler
