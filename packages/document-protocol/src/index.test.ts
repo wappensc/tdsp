@@ -3056,6 +3056,27 @@ describe("send scheduling and retry", () => {
     expect(bob.hasUndistributedChanges).toBe(true);
   });
 
+  it("keeps the mark for a change dropped while the repair was under way: that repair lacks it (SND-8)", async () => {
+    const port = new FlakySendPort();
+    const { bob } = await pair(port, {}, {}, () => {});
+    await vi.advanceTimersByTimeAsync(REPORT_AFTER_MS); // alice's report after her decision has gone (SND-11)
+    port.failNextSends(new TransportSendError("unavailable", "not reachable"));
+    const repair = bob.resync(); // refused for now, and retried
+    await vi.advanceTimersByTimeAsync(0);
+    let nested: unknown = "end";
+    for (let level = 0; level < 33; level++) nested = [nested];
+    bob.document.getMap("notes").set("deep", nested); // refused at once: no receiver reads it (SND-26)
+    await vi.advanceTimersByTimeAsync(600_000);
+    await repair;
+    expect(bob.hasUndistributedChanges).toBe(true);
+
+    bob.document.getMap("notes").delete("deep");
+    const next = bob.resync();
+    await vi.advanceTimersByTimeAsync(600_000);
+    await next;
+    expect(bob.hasUndistributedChanges).toBe(false);
+  });
+
   it("keeps the mark until every part of a repair too large for one message has gone out (SND-8)", {
     timeout: 60_000,
   }, async () => {
