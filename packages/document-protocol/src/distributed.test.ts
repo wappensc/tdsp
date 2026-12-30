@@ -18,6 +18,7 @@ import {
   type DistributedMark,
   DocumentEngine,
   type DocumentEngineOptions,
+  MIN_MESSAGE_BYTES,
   type PersistedControlState,
 } from "./index";
 
@@ -41,8 +42,15 @@ const OPTIONS: DocumentEngineOptions = {
 class Transport {
   readonly inner = new InMemoryMessengerPort();
   mode: "takes" | "offline" | "refuses" | "hangs" = "takes";
+  /** Its largest message, if it has one. */
+  maxBytes: number | undefined;
   readonly port: MessengerPort = {
-    transportProfile: () => this.inner.transportProfile(),
+    transportProfile: async () => {
+      const profile = await this.inner.transportProfile();
+      return this.maxBytes === undefined
+        ? profile
+        : { ...profile, bounds: { ...profile.bounds, maxBytes: this.maxBytes } };
+    },
     createDocument: (documentId, creator) => this.inner.createDocument(documentId, creator),
     listChannels: (member) => this.inner.listChannels(member),
     receive: (documentId, member) => this.inner.receive(documentId, member),
@@ -202,6 +210,36 @@ describe("a start sends of its restored content what the transport has not accep
       await expectEveryoneHolds(again);
     });
   }
+
+  it("the whole of a change in pieces that stopped between two of them (SND-17)", {
+    timeout: 60_000,
+  }, async () => {
+    transport.maxBytes = MIN_MESSAGE_BYTES;
+    const alice = await withPicture();
+    const before = (await transport.edits()).length;
+    alice.document.transact(() => {
+      for (let i = 0; i < 5; i++) {
+        alice.document.getMap("pictures").set(`large ${i}`, new Uint8Array(1_000_000).fill(i));
+      }
+    });
+    await settle(150); // the quiet time: the first piece goes, the next waits for the floor
+    expect(await transport.edits(before)).toHaveLength(1);
+    expect(alice.distributed?.deletions).toBeUndefined();
+    transport.mode = "offline";
+    await settle(5_000);
+    expect(await transport.edits(before)).toHaveLength(1);
+    const saved = save(alice);
+    const inner = transport.inner;
+    transport = new Transport(); // ended: nothing more leaves that engine
+    Object.assign(transport, { inner, maxBytes: MIN_MESSAGE_BYTES });
+
+    const again = await restart(saved);
+    expect(again.hasUndistributedChanges).toBe(true);
+    await settle(60_000);
+    expect(again.document.getMap("pictures").size).toBe(6);
+    expect(again.hasUndistributedChanges).toBe(false);
+    await expectEveryoneHolds(again);
+  });
 
   it("only what a final attempt could not send as the engine closed, though it is persisted after", async () => {
     const alice = await withPicture();
@@ -389,6 +427,25 @@ describe("how far `distributed` goes", () => {
       await expectSomeoneLacksNothingOf(again);
     }
     expect((await transport.edits(accepted)).every((sent) => sent.length < 400)).toBe(true);
+  });
+
+  it("leaves out a change during which the engine was disposed of: it never goes out", async () => {
+    const alice = await withPicture();
+    const all = alice.distributed;
+    const observer = () => alice.dispose();
+    alice.fragment.observeDeep(observer);
+    insertPlainText(alice.fragment, 4, " B");
+    alice.fragment.unobserveDeep(observer);
+    await settle();
+    expect(getPlainText(getFragment(await transport.others()))).toBe("Plan");
+    const saved = save(alice);
+    expect(saved.distributed).toEqual({ stateVector: all?.stateVector });
+
+    const again = await restart(saved);
+    expect(again.hasUndistributedChanges).toBe(true);
+    await settle();
+    expect(getPlainText(again.fragment)).toBe("Plan B");
+    await expectEveryoneHolds(again);
   });
 
   /** The others hold all of `engine`'s document, and may hold more. */
